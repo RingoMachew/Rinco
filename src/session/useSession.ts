@@ -178,7 +178,11 @@ export function useSession() {
           nickname,
           password: password || null,
         });
-        setRoomState(snap);
+        setRoomState((prev) =>
+          prev.active && prev.channel_id === snap.channel_id && prev.generation > snap.generation
+            ? prev
+            : snap,
+        );
         void refreshRecentRooms();
         return snap;
       } catch (err) {

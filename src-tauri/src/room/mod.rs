@@ -15,6 +15,7 @@ use std::sync::Arc;
 use tauri::AppHandle;
 use tokio::sync::Mutex;
 
+#[derive(Clone)]
 enum ActiveSession {
     Idle,
     Host(Arc<HostRuntime>),
@@ -34,9 +35,18 @@ impl RoomManager {
         }
     }
 
+    async fn active_session(&self) -> ActiveSession {
+        let guard = self.session.lock().await;
+        let session = guard.clone();
+        drop(guard);
+        session
+    }
+
     pub async fn stop_session(&self, app: &AppHandle) -> Result<(), String> {
         let mut guard = self.session.lock().await;
-        match std::mem::replace(&mut *guard, ActiveSession::Idle) {
+        let previous = std::mem::replace(&mut *guard, ActiveSession::Idle);
+        drop(guard);
+        match previous {
             ActiveSession::Idle => {}
             ActiveSession::Host(host) => {
                 host.shutdown().await;
@@ -119,8 +129,7 @@ impl RoomManager {
         app: &AppHandle,
         max_members: usize,
     ) -> Result<RoomStateSnapshot, String> {
-        let guard = self.session.lock().await;
-        match &*guard {
+        match self.active_session().await {
             ActiveSession::Host(host) => {
                 host.set_max_members(max_members).await?;
                 host.broadcast_room_state(app).await;
@@ -132,8 +141,7 @@ impl RoomManager {
     }
 
     pub async fn update_nickname(&self, app: &AppHandle, nickname: String) -> Result<(), String> {
-        let guard = self.session.lock().await;
-        match &*guard {
+        match self.active_session().await {
             ActiveSession::Idle => Ok(()),
             ActiveSession::Host(host) => {
                 let pid = host.local_peer_id.clone();
@@ -157,8 +165,7 @@ impl RoomManager {
         is_mic_muted: bool,
         is_deafened: bool,
     ) -> Result<(), String> {
-        let guard = self.session.lock().await;
-        match &*guard {
+        match self.active_session().await {
             ActiveSession::Idle => Ok(()),
             ActiveSession::Host(host) => {
                 let pid = host.local_peer_id.clone();
@@ -182,8 +189,7 @@ impl RoomManager {
         app: &AppHandle,
         unreachable_peer_ids: Vec<String>,
     ) -> Result<(), String> {
-        let guard = self.session.lock().await;
-        match &*guard {
+        match self.active_session().await {
             ActiveSession::Idle => Ok(()),
             ActiveSession::Host(host) => {
                 let pid = host.local_peer_id.clone();
@@ -205,8 +211,7 @@ impl RoomManager {
         generation: u64,
         data: Value,
     ) -> Result<(), String> {
-        let guard = self.session.lock().await;
-        match &*guard {
+        match self.active_session().await {
             ActiveSession::Idle => Err("当前未加入或启动任何房间".to_string()),
             ActiveSession::Host(host) => host.send_rtc_to_peer(kind, to, generation, data).await,
             ActiveSession::Peer(peer) => peer.send_envelope(SignalEnvelope::new(

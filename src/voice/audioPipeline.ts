@@ -183,6 +183,9 @@ export class InputAudioPipeline {
     }
 
     const ctx = await this.ensureAudioContext(onWarn);
+    if (this.rawTrack !== rawTrack) {
+      throw new DOMException("Microphone was released during audio setup", "AbortError");
+    }
     const source = ctx.createMediaStreamSource(rawStream);
     const gain = ctx.createGain();
     const analyser = ctx.createAnalyser();

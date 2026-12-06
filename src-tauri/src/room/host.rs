@@ -365,6 +365,7 @@ impl HostRuntime {
         for handle in tasks.drain(..) {
             handle.abort();
         }
+        drop(tasks);
         let mut st = self.state.write().await;
         st.peers.clear();
         st.mesh_reports.clear();

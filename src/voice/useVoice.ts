@@ -174,7 +174,7 @@ export function useVoice(
   useEffect(() => {
     const engine = engineRef.current!;
     if (!roomState.active) {
-      engine.closePeerConnection();
+      engine.disconnect();
       setStats(IDLE_STATS);
       return;
     }

@@ -170,7 +170,7 @@ impl IpRateLimiter {
     pub fn check(&self, ip: IpAddr) -> Result<(), u64> {
         let now = Instant::now();
         let mut guard = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-        Self::prune_stale(&mut guard, now);
+        Self::prune_stale(&mut guard, ip, now);
 
         if let Some(entry) = guard.get(&ip) {
             if let Some(until) = entry.blocked_until {
@@ -189,7 +189,7 @@ impl IpRateLimiter {
     pub fn record_failure(&self, ip: IpAddr) -> Option<u64> {
         let now = Instant::now();
         let mut guard = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-        Self::prune_stale(&mut guard, now);
+        Self::prune_stale(&mut guard, ip, now);
 
         let entry = guard.entry(ip).or_insert(IpFailureEntry {
             failures: 0,
@@ -216,7 +216,10 @@ impl IpRateLimiter {
         guard.remove(&ip);
     }
 
-    fn prune_stale(map: &mut HashMap<IpAddr, IpFailureEntry>, now: Instant) {
+    fn prune_stale(map: &mut HashMap<IpAddr, IpFailureEntry>, ip: IpAddr, now: Instant) {
+        if map.get(&ip).is_some_and(|entry| now.saturating_duration_since(entry.last_attempt) >= STALE_ENTRY_TTL) {
+            map.remove(&ip);
+        }
         if map.len() > 64 {
             map.retain(|_, entry| {
                 let not_expired = entry.blocked_until.map(|u| u > now).unwrap_or(false);

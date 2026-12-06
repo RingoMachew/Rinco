@@ -50,10 +50,19 @@ export class VoiceEngine {
   private inputDeviceId: string | null = null;
   private outputDeviceId: string | null = null;
   private outputPausedByDeviceLoss = false;
+  private outputSwitch: Promise<void> = Promise.resolve();
 
   private audioProcessing: AudioProcessingOptions = { ...DEFAULT_AUDIO_PROCESSING };
   private opusLowLatency = true;
   private playoutDelayMs = 20;
+
+  private lifecycleEpoch = 0;
+  private captureGeneration = 0;
+  private pendingCapture: {
+    deviceId: string | null;
+    options: AudioProcessingOptions;
+    promise: Promise<MediaStreamTrack>;
+  } | null = null;
 
   private syncChain: Promise<void> = Promise.resolve();
   private pendingPreSessionSignals = new Map<string, RoomSignalEvent[]>();
@@ -149,8 +158,9 @@ export class VoiceEngine {
       this.audioProcessing.echoCancellation !== options.echoCancellation ||
       this.audioProcessing.noiseSuppression !== options.noiseSuppression ||
       this.audioProcessing.autoGainControl !== options.autoGainControl;
+    if (!changed) return;
     this.audioProcessing = { ...options };
-    if (!changed || !this.inputPipeline.hasLiveTrack()) {
+    if (!this.pendingCapture && !this.inputPipeline.hasLiveTrack()) {
       return;
     }
 
@@ -208,17 +218,7 @@ export class VoiceEngine {
   }
 
   public async resolveOutputDeviceLoss(newDeviceId: string | null): Promise<void> {
-    this.outputDeviceId = newDeviceId;
-    this.outputPausedByDeviceLoss = false;
-    for (const session of this.sessions.values()) {
-      await session.resumeOutput(newDeviceId);
-    }
-    this.callbacks.onOutputDeviceLost?.(false);
-    this.callbacks.onLog(
-      "info",
-      "voice",
-      `已确认新输出设备 (${newDeviceId ?? "系统默认"})，恢复语音播放`,
-    );
+    return this.setOutputDevice(newDeviceId);
   }
 
   public sampleAmplitudes(): { input: number; output: number } {
@@ -240,39 +240,90 @@ export class VoiceEngine {
   }
 
   public async ensureMicrophone(deviceId: string | null): Promise<MediaStreamTrack> {
-    this.inputDeviceId = deviceId;
-    if (this.inputPipeline.hasLiveTrack()) {
+    const epoch = this.lifecycleEpoch;
+    let requestedDevice = deviceId;
+    // A device/3A change may supersede capture while a peer is still joining.
+    while (true) {
+      const capture = this.acquireMicrophone(requestedDevice, false);
+      const generation = this.captureGeneration;
+      try {
+        return await capture;
+      } catch (err) {
+        if (epoch !== this.lifecycleEpoch || generation === this.captureGeneration) throw err;
+        requestedDevice = this.inputDeviceId;
+      }
+    }
+  }
+
+  private async acquireMicrophone(deviceId: string | null, force: boolean): Promise<MediaStreamTrack> {
+    const pending = this.pendingCapture;
+    if (pending && pending.deviceId === deviceId && pending.options === this.audioProcessing) {
+      return pending.promise;
+    }
+    if (!force && !pending && this.inputDeviceId === deviceId && this.inputPipeline.hasLiveTrack()) {
       this.inputPipeline.applyMuteAndGain(this.muted, this.inputGain);
       return this.inputPipeline.processedTrack!;
     }
 
-    this.inputPipeline.teardown();
+    this.inputDeviceId = deviceId;
+    const generation = ++this.captureGeneration;
+    const promise = this.captureMicrophone(deviceId, generation);
+    this.pendingCapture = { deviceId, options: this.audioProcessing, promise };
+    try {
+      return await promise;
+    } finally {
+      if (this.pendingCapture?.promise === promise) this.pendingCapture = null;
+    }
+  }
 
+  private async captureMicrophone(deviceId: string | null, generation: number): Promise<MediaStreamTrack> {
     const audioConstraints = buildAudioTrackConstraints(deviceId, this.audioProcessing);
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: audioConstraints,
       video: false,
     });
-    const track = stream.getAudioTracks()[0];
+    const tracks = stream.getAudioTracks();
+    if (generation !== this.captureGeneration) {
+      for (const stale of tracks) stale.stop();
+      throw new DOMException("Microphone request superseded", "AbortError");
+    }
+    const [track, ...unused] = tracks;
+    for (const extra of unused) extra.stop();
     if (!track) {
       throw new Error("未获取到可用的音频输入轨道");
     }
 
+    this.inputPipeline.teardown();
     this.bindRawTrackEnded(track);
-    const processed = await this.inputPipeline.buildProcessedInput(
-      stream,
-      track,
-      this.muted,
-      this.inputGain,
-      (msg) => this.callbacks.onLog("warn", "voice", msg),
-    );
+    try {
+      await this.inputPipeline.buildProcessedInput(
+        stream, track, this.muted, this.inputGain,
+        (msg) => this.callbacks.onLog("warn", "voice", msg),
+      );
+    } catch (err) {
+      if (this.inputPipeline.rawTrack === track) this.inputPipeline.teardown();
+      throw err;
+    }
+    if (generation !== this.captureGeneration) {
+      if (this.inputPipeline.rawTrack === track) this.inputPipeline.teardown();
+      throw new DOMException("Microphone request superseded", "AbortError");
+    }
+    const processed = this.inputPipeline.processedTrack!;
+    this.inputPipeline.applyMuteAndGain(this.muted, this.inputGain);
+    for (const session of this.sessions.values()) {
+      if (generation !== this.captureGeneration) break;
+      await session.replaceTrack(processed);
+    }
+    if (generation !== this.captureGeneration) {
+      throw new DOMException("Microphone request superseded", "AbortError");
+    }
     this.callbacks.onInputDeviceLost?.(false);
     this.callbacks.onLog(
       "info",
       "voice",
-      `已捕获麦克风轨道 "${track.label || "default"}" (track.enabled=${processed.track.enabled}, gain=${Math.round(this.inputGain * 100)}%)`,
+      `已捕获麦克风轨道 "${track.label || "default"}" (track.enabled=${processed.enabled}, gain=${Math.round(this.inputGain * 100)}%)`,
     );
-    return processed.track;
+    return processed;
   }
 
   public setMuted(nextMuted: boolean): boolean {
@@ -306,49 +357,35 @@ export class VoiceEngine {
   }
 
   public async switchInputDevice(deviceId: string | null): Promise<void> {
-    this.inputDeviceId = deviceId;
-    const audioConstraints = buildAudioTrackConstraints(deviceId, this.audioProcessing);
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: audioConstraints,
-      video: false,
-    });
-    const newRawTrack = stream.getAudioTracks()[0];
-    if (!newRawTrack) {
-      throw new Error("切换输入设备失败: 无可用音轨");
-    }
-
-    this.inputPipeline.teardown();
-    this.bindRawTrackEnded(newRawTrack);
-    const processed = await this.inputPipeline.buildProcessedInput(
-      stream,
-      newRawTrack,
-      this.muted,
-      this.inputGain,
-      (msg) => this.callbacks.onLog("warn", "voice", msg),
-    );
-
-    for (const session of this.sessions.values()) {
-      await session.replaceTrack(processed.track);
-    }
-
-    this.callbacks.onInputDeviceLost?.(false);
-    this.callbacks.onLog(
-      "info",
-      "voice",
-      `已切换输入设备: "${newRawTrack.label || deviceId || "default"}" (enabled=${processed.track.enabled})`,
-    );
+    await this.acquireMicrophone(deviceId, true);
   }
 
   public async setOutputDevice(deviceId: string | null): Promise<void> {
-    this.outputDeviceId = deviceId;
-    this.outputPausedByDeviceLoss = false;
-    for (const session of this.sessions.values()) {
-      await session.resumeOutput(deviceId);
-    }
-    this.callbacks.onOutputDeviceLost?.(false);
-    if (deviceId) {
-      this.callbacks.onLog("info", "voice", `已切换输出设备 (setSinkId): ${deviceId}`);
-    }
+    // Settings changes and the recovery dialog can request a sink concurrently.
+    const switching = this.outputSwitch.then(async () => {
+      const recovering = this.outputPausedByDeviceLoss;
+      try {
+        for (const session of this.sessions.values()) {
+          await session.resumeOutput(deviceId);
+        }
+      } catch (err) {
+        if (this.outputPausedByDeviceLoss) {
+          for (const session of this.sessions.values()) session.pauseOutput();
+        }
+        throw err;
+      }
+      if (!recovering && this.outputPausedByDeviceLoss) {
+        for (const session of this.sessions.values()) session.pauseOutput();
+        return;
+      }
+      this.outputDeviceId = deviceId;
+      this.outputPausedByDeviceLoss = false;
+      for (const session of this.sessions.values()) session.applyOutputGain();
+      this.callbacks.onOutputDeviceLost?.(false);
+      this.callbacks.onLog("info", "voice", `已切换输出设备 (setSinkId): ${deviceId ?? "系统默认"}`);
+    });
+    this.outputSwitch = switching.catch(() => {});
+    return switching;
   }
 
   public syncPeers(
@@ -357,8 +394,9 @@ export class VoiceEngine {
     generation: number,
     inputDeviceId: string | null,
   ): Promise<void> {
+    const epoch = this.lifecycleEpoch;
     this.syncChain = this.syncChain
-      .then(() => this.applySyncPeers(localPeerId, remotePeerIds, generation, inputDeviceId))
+      .then(() => this.applySyncPeers(localPeerId, remotePeerIds, generation, inputDeviceId, epoch))
       .catch((err) => {
         this.callbacks.onLog("error", "webrtc", `syncPeers 异常: ${String(err)}`);
       });
@@ -370,8 +408,11 @@ export class VoiceEngine {
     remotePeerIds: string[],
     generation: number,
     inputDeviceId: string | null,
+    epoch: number,
   ): Promise<void> {
+    if (epoch !== this.lifecycleEpoch) return;
     const track = await this.ensureMicrophone(inputDeviceId);
+    if (epoch !== this.lifecycleEpoch) return;
     const stream = this.inputPipeline.processedStream ?? this.inputPipeline.rawStream!;
     const targetSet = new Set(remotePeerIds);
 
@@ -403,6 +444,7 @@ export class VoiceEngine {
     };
 
     for (const pid of remotePeerIds) {
+      if (epoch !== this.lifecycleEpoch) return;
       const existing = this.sessions.get(pid);
       if (existing && existing.pc.connectionState !== "closed") {
         continue;
@@ -421,6 +463,7 @@ export class VoiceEngine {
         this.pendingPreSessionSignals.delete(pid);
         this.callbacks.onLog("info", "webrtc", `[${pid}] 回放 ${buffered.length} 条预到达信令`);
         for (const sig of buffered) {
+          if (epoch !== this.lifecycleEpoch) return;
           await session.handleSignal(sig);
         }
       }
@@ -519,6 +562,7 @@ export class VoiceEngine {
 
     for (const session of this.sessions.values()) {
       const ps = await session.collectStats();
+      if (this.sessions.get(ps.peerId) !== session) continue;
       peerStats.push(ps);
       bytesSent += ps.bytesSent;
       bytesReceived += ps.bytesReceived;
@@ -531,8 +575,12 @@ export class VoiceEngine {
       remoteCandidates.push(...session.remoteCandidates);
     }
 
-    const firstSession = this.sessions.values().next().value as PeerSession;
     const primary = peerStats[0];
+    const firstSession = primary && this.sessions.get(primary.peerId);
+    if (!firstSession) {
+      this.callbacks.onStats(empty);
+      return empty;
+    }
     const allConnected = peerStats.every(
       (p) => p.iceConnectionState === "connected" || p.iceConnectionState === "completed",
     );
@@ -568,6 +616,10 @@ export class VoiceEngine {
   }
 
   public closePeerConnection(): void {
+    this.lifecycleEpoch++;
+    this.captureGeneration++;
+    this.pendingCapture = null;
+    this.syncChain = Promise.resolve();
     for (const session of this.sessions.values()) {
       session.dispose();
     }
@@ -575,8 +627,13 @@ export class VoiceEngine {
     this.pendingPreSessionSignals.clear();
   }
 
-  public dispose(): void {
+  public disconnect(): void {
     this.closePeerConnection();
+    this.inputPipeline.teardown();
+  }
+
+  public dispose(): void {
+    this.disconnect();
     this.inputPipeline.dispose();
   }
 }

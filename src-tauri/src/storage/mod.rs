@@ -252,7 +252,6 @@ impl JsonFileStorage {
 
 impl StorageBackend for JsonFileStorage {
     fn load_settings(&self) -> Result<AppSettings, String> {
-        let _guard = self.lock.lock().map_err(|_| "存储锁异常".to_string())?;
         Ok(self.read_state_unlocked()?.settings.sanitized())
     }
 
@@ -264,7 +263,6 @@ impl StorageBackend for JsonFileStorage {
     }
 
     fn load_recent_rooms(&self) -> Result<Vec<RecentRoom>, String> {
-        let _guard = self.lock.lock().map_err(|_| "存储锁异常".to_string())?;
         Ok(self.read_state_unlocked()?.recent_rooms)
     }
 

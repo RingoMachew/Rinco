@@ -199,4 +199,5 @@
 | **2026-12-06** | 真机复测跑通新 UI + 密码 + 子网校验 + 正常低延迟语音通话（48ms）；同时实证 2 条真机经验：① 运行期间中途开关代理（TUN 网卡变更）会导致 WebView2 媒体栈状态僵死，重启客户端即恢复（后续纳入使用指引/网卡变更提示）；② `Path Unverified` 在正常通话下（可能因 mDNS `.local` 或 IPv6 候选）默认常驻展开黄条略显干扰，且未区分“未建连”与“已建连未验证”，列为体验微调项。 |
 | **2026-12-06** | 完成 **Media Path 五态细分与黄条 UX 收口验收通过**：`mediaPath.ts` 新增 `connecting` 状态区分建连前/后，并在 `detail` 中透出真实 `localAddress -> remoteAddress` 与 mDNS 隐私保护提示；`VoiceRoomView.tsx` 移除常驻黄色横幅，改为点击顶栏路径徽标按需展开/收起；`npm test` 11/11、`npm run build`、`cargo test --offline` 26/26 全绿。 |
 | **2026-12-06** | 清理 `.gitignore`（忽略 `_ref_ui_structure/` 与 `source-code.zip`）并推送阶段 1 基线至 `Rinco`（`2fbb7cc`）；完成 **WP-1E 阶段 1 封板文档与交接基建验收通过**：新增根目录 `AGENTS.md`，更新 `docs/DECISIONS.md` 第 5 节契约冻结快照、`docs/PROGRESS.md` 与 `docs/TESTING.md`，业务代码零改动、全量测试与构建绿灯。 |
+| **2026-12-06** | 完成双 AI 协同首轮实战（Astra 6.2 实证审计 + **WP-1F 10 项审计缺陷定点修复验收通过**）：修复并发麦克风采集轨泄漏、离房旧对端复活、`joinRoom` 晚到回包覆盖新快照、`emitStats` 竞态空指针、输出设备切换失败提前解除暂停、建房弹窗取消残留密码、Rust 三处锁纪律违规及小房间 IP 限流 TTL 未过期清理；3 份取证测试全部收编进默认回归门禁，`npm test` 18/18、`npm run build`、`cargo test --offline` 32/32 全绿。 |
 | **2026-12-05** | 纳入长期规划：在 V1.0 封板后的演进路线中新增「模式 A：WebRTC 原生穿透（轻量公网信令中继 + 可配置 STUN/TURN）」，与模式 0 并存并为 V1.5 移动端提供跨外网基础。 |

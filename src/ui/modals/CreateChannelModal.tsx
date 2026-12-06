@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { IconClose, IconEye, IconEyeOff, IconHash, IconLock } from "../Icons";
 
 interface CreateChannelModalProps {
@@ -18,6 +18,13 @@ export function CreateChannelModal({
   const [password, setPassword] = useState("");
   const [showPwd, setShowPwd] = useState(false);
   const [startImmediately, setStartImmediately] = useState(true);
+
+  useEffect(() => {
+    if (!open) {
+      setPassword("");
+      setShowPwd(false);
+    }
+  }, [open]);
 
   if (!open) return null;
 
