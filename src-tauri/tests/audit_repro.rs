@@ -10,6 +10,7 @@ use lan_voice_lib::{network, security, storage};
 #[tokio::test]
 async fn shutdown_releases_tasks_mutex_before_waiting_on_state() {
     let host = HostRuntime {
+        activated: watch::channel(true).0,
         channel_id: "audit".into(),
         host_instance_id: "host-instance".into(),
         local_peer_id: "host".into(),
@@ -21,6 +22,7 @@ async fn shutdown_releases_tasks_mutex_before_waiting_on_state() {
         auth: Arc::new(RoomAuthenticator::passwordless()),
         rate_limiter: Default::default(),
         state: RwLock::new(HostState {
+            pending_handover: None, transferring: false,
             max_members: 2,
             local_profile: ("host".into(), true, false),
             mesh_reports: Default::default(),
@@ -135,6 +137,7 @@ async fn room_manager_releases_session_mutex_before_pending_host_read() {
         include!("../src/room/mod.rs");
         pub async fn run() -> bool {
             let host = Arc::new(HostRuntime {
+                activated: tokio::sync::watch::channel(true).0,
                 channel_id: "audit".into(), host_instance_id: "instance".into(),
                 local_peer_id: "host".into(), mode: ChannelMode::Ephemeral,
                 invite_code: String::new(), fingerprint: String::new(),
@@ -142,6 +145,7 @@ async fn room_manager_releases_session_mutex_before_pending_host_read() {
                 auth: Arc::new(auth::RoomAuthenticator::passwordless()),
                 rate_limiter: Default::default(),
                 state: tokio::sync::RwLock::new(host::HostState {
+                    pending_handover: None, transferring: false,
                     max_members: 2, local_profile: ("host".into(), true, false),
                     mesh_reports: Default::default(), peers: Default::default(),
                     generation: 1, last_rtt_ms: None,

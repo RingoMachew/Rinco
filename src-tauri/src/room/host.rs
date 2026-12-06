@@ -34,6 +34,8 @@ pub struct ConnectedPeer {
 }
 
 pub struct HostState {
+    pub pending_handover: Option<super::handover::PendingHandover>,
+    pub transferring: bool,
     pub max_members: usize,
     pub local_profile: (String, bool, bool),
     pub mesh_reports: HashMap<String, Vec<String>>,
@@ -43,6 +45,7 @@ pub struct HostState {
 }
 
 pub struct HostRuntime {
+    pub activated: watch::Sender<bool>,
     pub channel_id: String,
     pub host_instance_id: String,
     pub local_peer_id: String,
@@ -70,6 +73,7 @@ impl HostRuntime {
         abort_tx: Option<tokio::sync::oneshot::Sender<()>>,
     ) -> Result<u64, String> {
         let mut st = self.state.write().await;
+        if st.transferring { return Err("Host transfer in progress".into()); }
         let current_total = st.peers.len() + 1;
         if !st.peers.contains_key(&peer_id) && current_total >= st.max_members {
             return Err(format!(
@@ -203,11 +207,11 @@ impl HostRuntime {
             .collect()
     }
 
-    pub async fn route_rtc_signal(
+    pub async fn route_rtc_signal<R: tauri::Runtime>(
         &self,
         authenticated_from: &str,
         env: &SignalEnvelope,
-        app: Option<&AppHandle>,
+        app: Option<&AppHandle<R>>,
     ) -> Result<(), String> {
         let kind = env
             .payload
@@ -302,11 +306,11 @@ impl HostRuntime {
         }
     }
 
-    pub async fn broadcast_room_state(&self, app: &AppHandle) {
+    pub async fn broadcast_room_state<R: tauri::Runtime>(&self, app: &AppHandle<R>) {
         self.broadcast_room_state_opt(Some(app)).await;
     }
 
-    pub async fn broadcast_room_state_opt(&self, app: Option<&AppHandle>) {
+    pub async fn broadcast_room_state_opt<R: tauri::Runtime>(&self, app: Option<&AppHandle<R>>) {
         let snap = self.snapshot().await;
         let env = SignalEnvelope::new(
             "room_state",
@@ -373,8 +377,8 @@ impl HostRuntime {
     }
 }
 
-pub async fn start_host_runtime(
-    app: AppHandle,
+pub async fn start_host_runtime<R: tauri::Runtime>(
+    app: AppHandle<R>,
     data_dir: &Path,
     bind_ip: String,
     port: u16,
@@ -384,7 +388,17 @@ pub async fn start_host_runtime(
     nickname: String,
     password: Option<String>,
     strict_subnet_only: bool,
+    channel_id_override: Option<String>,
 ) -> Result<(Arc<HostRuntime>, RoomStateSnapshot), String> {
+    let promoting = channel_id_override.is_some();
+    if promoting && !bind_ip.parse::<Ipv4Addr>().is_ok_and(|ip| !ip.is_unspecified() && !ip.is_multicast() && !ip.is_broadcast()) {
+        return Err("Select a local IPv4 adapter for the new host".into());
+    }
+    let channel_id = match channel_id_override {
+        Some(id) if id.len() == 19 && id.starts_with("ch_") && id.as_bytes()[3..].iter().all(u8::is_ascii_hexdigit) => id,
+        Some(_) => return Err("Invalid channel ID".into()),
+        None => format!("ch_{}", hex::encode(&Uuid::new_v4().as_bytes()[..8])),
+    };
     let auth = Arc::new(RoomAuthenticator::new(password).await?);
     let rate_limiter = Arc::new(IpRateLimiter::new());
 
@@ -428,7 +442,6 @@ pub async fn start_host_runtime(
         .local_addr()
         .map_err(|e| format!("获取本地监听地址失败: {}", e))?;
 
-    let channel_id = format!("ch_{}", hex::encode(&Uuid::new_v4().as_bytes()[..8]));
     let host_instance_id = Uuid::new_v4().to_string();
     let local_peer_id = format!("host-{}", &host_instance_id[..8]);
     let host_nickname = sanitize_nickname(&nickname, "房主", &local_peer_id);
@@ -446,6 +459,7 @@ pub async fn start_host_runtime(
     let (shutdown_tx, _) = watch::channel(false);
 
     let runtime = Arc::new(HostRuntime {
+        activated: watch::channel(!promoting).0,
         channel_id,
         host_instance_id,
         local_peer_id,
@@ -457,6 +471,8 @@ pub async fn start_host_runtime(
         auth,
         rate_limiter,
         state: RwLock::new(HostState {
+            pending_handover: None,
+            transferring: false,
             max_members: clamped_max,
             local_profile: (host_nickname, false, false),
             mesh_reports: HashMap::new(),
@@ -591,7 +607,9 @@ pub async fn start_host_runtime(
     let app_net = app.clone();
     let watched_ip = bind_ip;
     let mut rx_net = shutdown_tx.subscribe();
+    let mut activation = runtime.activated.subscribe();
     let net_watch_handle = tokio::spawn(async move {
+        if activation.wait_for(|ready| *ready).await.is_err() { return; }
         emit_network_status(&app_net, true, "ok", "");
         let mut prev_ok = true;
         let mut interval = tokio::time::interval(ADAPTER_CHECK_INTERVAL);
@@ -633,22 +651,22 @@ pub async fn start_host_runtime(
     }
 
     let snap = runtime.snapshot().await;
-    emit_state(&app, &snap);
+    if !promoting { emit_state(&app, &snap); }
     Ok((runtime, snap))
 }
 
-fn log_host(app: Option<&AppHandle>, level: &str, source: &str, message: impl Into<String>) {
+fn log_host<R: tauri::Runtime>(app: Option<&AppHandle<R>>, level: &str, source: &str, message: impl Into<String>) {
     if let Some(app_handle) = app {
         emit_log(app_handle, level, source, message);
     }
 }
 
-async fn handle_host_client(
+async fn handle_host_client<R: tauri::Runtime>(
     tcp_stream: TcpStream,
     remote_addr: SocketAddr,
     acceptor: TlsAcceptor,
     runtime: Arc<HostRuntime>,
-    app: AppHandle,
+    app: AppHandle<R>,
     shutdown_rx: watch::Receiver<bool>,
     auth_timeout: Duration,
 ) {
@@ -669,11 +687,11 @@ async fn handle_host_client(
         .await;
 }
 
-pub(crate) async fn handle_host_ws_stream<S>(
+pub(crate) async fn handle_host_ws_stream<S, R: tauri::Runtime>(
     stream: S,
     remote_addr: SocketAddr,
     runtime: Arc<HostRuntime>,
-    app: Option<AppHandle>,
+    app: Option<AppHandle<R>>,
     mut shutdown_rx: watch::Receiver<bool>,
     auth_timeout: Duration,
 ) where
@@ -692,6 +710,14 @@ pub(crate) async fn handle_host_ws_stream<S>(
             return;
         }
     };
+
+    // The successor already serves pinned TLS/WSS while the old room is active.
+    // Publish membership and process room traffic only after the local role swap.
+    let mut activation = runtime.activated.subscribe();
+    tokio::select! {
+        _ = shutdown_rx.changed() => return,
+        result = activation.wait_for(|active| *active) => if result.is_err() { return; }
+    }
 
     let (mut ws_sink, mut ws_source) = ws_stream.split();
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<SignalEnvelope>();
@@ -1023,6 +1049,11 @@ pub(crate) async fn handle_host_ws_stream<S>(
                     .route_rtc_signal(auth_peer_id, &env, app.as_ref())
                     .await;
             }
+            "handover_ready" | "handover_reject" => {
+                if let Some(id) = registered_peer_id.as_deref() {
+                    runtime.handover_response(id, &env, app.as_ref()).await;
+                }
+            }
             "profile_update" => {
                 let Some(ref auth_peer_id) = registered_peer_id else {
                     continue;
@@ -1076,6 +1107,10 @@ pub(crate) async fn handle_host_ws_stream<S>(
                 let _ = out_tx.send(SignalEnvelope::new("pong", json!({ "ts": ts })));
             }
             "pong" => {
+                if let (Some(sender), Some(id)) = (registered_peer_id.as_deref(), env.payload["activated_handover_id"].as_str()) {
+                    runtime.finish_handover(sender, id, app.as_ref()).await;
+                    continue;
+                }
                 if let Some(ts) = env.payload.get("ts").and_then(|v| v.as_u64()) {
                     let now = Utc::now().timestamp_millis() as u64;
                     let rtt = now.saturating_sub(ts);
@@ -1119,6 +1154,7 @@ mod tests {
     fn make_test_host() -> Arc<HostRuntime> {
         let (shutdown_tx, _) = watch::channel(false);
         Arc::new(HostRuntime {
+            activated: watch::channel(true).0,
             channel_id: "ch_0123456789abcdef".to_string(),
             host_instance_id: "inst-test".to_string(),
             local_peer_id: "host-0001".to_string(),
@@ -1130,6 +1166,8 @@ mod tests {
             auth: Arc::new(RoomAuthenticator::passwordless()),
             rate_limiter: Arc::new(IpRateLimiter::new()),
             state: RwLock::new(HostState {
+                pending_handover: None,
+                transferring: false,
                 max_members: 10,
                 local_profile: ("房主-0001".to_string(), false, false),
                 mesh_reports: HashMap::new(),
@@ -1276,7 +1314,7 @@ mod tests {
                 "data": { "sdp": "fake" }
             }),
         );
-        host.route_rtc_signal("peer-a", &spoofed_env, None)
+        host.route_rtc_signal::<tauri::Wry>("peer-a", &spoofed_env, None)
             .await
             .unwrap();
 
@@ -1293,6 +1331,7 @@ mod tests {
                 .unwrap(),
         );
         Arc::new(HostRuntime {
+            activated: watch::channel(true).0,
             channel_id: "ch_0123456789abcdef".to_string(),
             host_instance_id: "inst-test".to_string(),
             local_peer_id: "host-0001".to_string(),
@@ -1304,6 +1343,8 @@ mod tests {
             auth,
             rate_limiter: Arc::new(IpRateLimiter::new()),
             state: RwLock::new(HostState {
+                pending_handover: None,
+                transferring: false,
                 max_members: 10,
                 local_profile: ("房主-0001".to_string(), false, false),
                 mesh_reports: HashMap::new(),
@@ -1326,7 +1367,7 @@ mod tests {
         let server_task = tokio::spawn(async move {
             let (tcp, peer_addr) = listener.accept().await.unwrap();
             let rx = h.shutdown_tx.subscribe();
-            handle_host_ws_stream(tcp, peer_addr, h, None, rx, AUTH_TIMEOUT).await;
+            handle_host_ws_stream::<_, tauri::Wry>(tcp, peer_addr, h, None, rx, AUTH_TIMEOUT).await;
         });
 
         let tcp = TcpStream::connect(addr).await.unwrap();
@@ -1384,7 +1425,7 @@ mod tests {
         let server_task = tokio::spawn(async move {
             let (tcp, peer_addr) = listener.accept().await.unwrap();
             let rx = h.shutdown_tx.subscribe();
-            handle_host_ws_stream(tcp, peer_addr, h, None, rx, AUTH_TIMEOUT).await;
+            handle_host_ws_stream::<_, tauri::Wry>(tcp, peer_addr, h, None, rx, AUTH_TIMEOUT).await;
         });
 
         let tcp = TcpStream::connect(addr).await.unwrap();
@@ -1422,7 +1463,7 @@ mod tests {
         let server_task = tokio::spawn(async move {
             let (tcp, peer_addr) = listener.accept().await.unwrap();
             let rx = h.shutdown_tx.subscribe();
-            handle_host_ws_stream(tcp, peer_addr, h, None, rx, Duration::from_millis(150)).await;
+            handle_host_ws_stream::<_, tauri::Wry>(tcp, peer_addr, h, None, rx, Duration::from_millis(150)).await;
         });
 
         let tcp = TcpStream::connect(addr).await.unwrap();
@@ -1454,7 +1495,7 @@ mod tests {
         let server_task = tokio::spawn(async move {
             let (tcp, peer_addr) = listener.accept().await.unwrap();
             let rx = h.shutdown_tx.subscribe();
-            handle_host_ws_stream(tcp, peer_addr, h, None, rx, AUTH_TIMEOUT).await;
+            handle_host_ws_stream::<_, tauri::Wry>(tcp, peer_addr, h, None, rx, AUTH_TIMEOUT).await;
         });
 
         let tcp = TcpStream::connect(addr).await.unwrap();
@@ -1478,6 +1519,7 @@ mod tests {
     async fn make_subnet_test_host(allowed_subnet: Option<(Ipv4Addr, u8)>) -> Arc<HostRuntime> {
         let (shutdown_tx, _) = watch::channel(false);
         Arc::new(HostRuntime {
+            activated: watch::channel(true).0,
             channel_id: "ch_0123456789abcdef".to_string(),
             host_instance_id: "inst-test".to_string(),
             local_peer_id: "host-0001".to_string(),
@@ -1489,6 +1531,8 @@ mod tests {
             auth: Arc::new(RoomAuthenticator::passwordless()),
             rate_limiter: Arc::new(IpRateLimiter::new()),
             state: RwLock::new(HostState {
+                pending_handover: None,
+                transferring: false,
                 max_members: 10,
                 local_profile: ("房主-0001".to_string(), false, false),
                 mesh_reports: HashMap::new(),
@@ -1513,13 +1557,13 @@ mod tests {
             let (tcp1, _) = listener.accept().await.unwrap();
             let rx1 = h.shutdown_tx.subscribe();
             let foreign_addr: SocketAddr = "192.168.1.99:50001".parse().unwrap();
-            handle_host_ws_stream(tcp1, foreign_addr, h.clone(), None, rx1, AUTH_TIMEOUT).await;
+            handle_host_ws_stream::<_, tauri::Wry>(tcp1, foreign_addr, h.clone(), None, rx1, AUTH_TIMEOUT).await;
 
             // 2. Same /8 IP 26.55.1.2 -> allowed
             let (tcp2, _) = listener.accept().await.unwrap();
             let rx2 = h.shutdown_tx.subscribe();
             let same_addr: SocketAddr = "26.55.1.2:50002".parse().unwrap();
-            tokio::spawn(handle_host_ws_stream(
+            tokio::spawn(handle_host_ws_stream::<_, tauri::Wry>(
                 tcp2,
                 same_addr,
                 h.clone(),
@@ -1532,7 +1576,7 @@ mod tests {
             let (tcp3, _) = listener.accept().await.unwrap();
             let rx3 = h.shutdown_tx.subscribe();
             let loopback_addr: SocketAddr = "127.0.0.1:50003".parse().unwrap();
-            tokio::spawn(handle_host_ws_stream(
+            tokio::spawn(handle_host_ws_stream::<_, tauri::Wry>(
                 tcp3,
                 loopback_addr,
                 h,
@@ -1625,7 +1669,7 @@ mod tests {
             let (tcp, _) = listener.accept().await.unwrap();
             let rx = h.shutdown_tx.subscribe();
             let foreign_addr: SocketAddr = "192.168.1.99:50004".parse().unwrap();
-            handle_host_ws_stream(tcp, foreign_addr, h, None, rx, AUTH_TIMEOUT).await;
+            handle_host_ws_stream::<_, tauri::Wry>(tcp, foreign_addr, h, None, rx, AUTH_TIMEOUT).await;
         });
 
         let tcp = TcpStream::connect(addr).await.unwrap();

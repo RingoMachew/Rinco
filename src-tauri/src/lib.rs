@@ -121,6 +121,24 @@ async fn cmd_join_room(
 }
 
 #[tauri::command]
+async fn cmd_request_handover(app: AppHandle, state: State<'_, AppState>, target_peer_id: String, stay_as_peer: bool) -> Result<String,String> {
+    state.room.request_handover(app, target_peer_id, stay_as_peer).await
+}
+
+#[tauri::command]
+async fn cmd_reject_handover(state: State<'_, AppState>, handover_id: String, reason: Option<String>) -> Result<(),String> {
+    state.room.reject_handover(handover_id, reason).await
+}
+
+#[tauri::command]
+async fn cmd_accept_handover(app: AppHandle, state: State<'_, AppState>, handover_id: String, bind_ip: String, port: u16,
+    cert_mode: CertModeSetting, channel_mode: ChannelMode, channel_id: String, max_members: usize,
+    nickname: String, password: Option<String>, strict_subnet_only: bool) -> Result<(),String> {
+    state.room.accept_handover(app, handover_id, bind_ip, port, to_security_cert_mode(cert_mode), channel_mode,
+        channel_id, max_members, nickname, password, strict_subnet_only).await
+}
+
+#[tauri::command]
 async fn cmd_retry_signaling(state: State<'_, AppState>) -> Result<(), String> {
     state.room.retry_signaling().await;
     Ok(())
@@ -256,6 +274,9 @@ pub fn run() {
             cmd_join_room,
             cmd_stop_room,
             cmd_retry_signaling,
+            cmd_request_handover,
+            cmd_accept_handover,
+            cmd_reject_handover,
             cmd_set_max_members,
             cmd_update_nickname,
             cmd_update_voice_state,

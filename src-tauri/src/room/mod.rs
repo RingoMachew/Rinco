@@ -1,6 +1,7 @@
 pub mod auth;
 pub mod client;
 pub mod host;
+pub mod handover;
 pub mod protocol;
 
 pub use protocol::*;
@@ -112,6 +113,7 @@ impl RoomManager {
             nickname,
             password,
             strict_subnet_only,
+            None,
         )
         .await?;
         *self.session.lock().await = ActiveSession::Host(runtime);

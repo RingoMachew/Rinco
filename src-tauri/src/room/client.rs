@@ -1,3 +1,4 @@
+use super::handover::{Request, Migration, HandoverEvent};
 use super::protocol::{
     emit_log, emit_network_alert, emit_network_status, emit_rtc_signal, emit_state,
     sanitize_nickname, ws_config, MeshIsolationWarning, PeerSummary, RoomSignalEvent,
@@ -21,6 +22,9 @@ use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 use uuid::Uuid;
 
 pub struct PeerRuntime {
+    incoming: StdMutex<Option<(Request, tokio::time::Instant)>>,
+    activation_flushed: watch::Sender<String>,
+    pub(super) committed: watch::Sender<String>,
     local_peer_id: StdMutex<String>,
     pub state: RwLock<RoomStateSnapshot>,
     outbound: StdMutex<Outbound>,
@@ -36,8 +40,24 @@ struct Outbound {
 }
 
 impl PeerRuntime {
+    pub(super) fn take_request(&self, id: &str) -> Result<Request, String> {
+        let mut slot = self.incoming.lock().unwrap();
+        if slot.as_ref().is_some_and(|(req, until)| req.handover_id == id && tokio::time::Instant::now() < *until) {
+            return Ok(slot.take().unwrap().0);
+        }
+        Err("Transfer request expired".into())
+    }
+
     pub fn local_peer_id(&self) -> String {
         self.local_peer_id.lock().unwrap().clone()
+    }
+
+    pub(super) async fn confirm_activation(&self, id: &str) -> Result<(), String> {
+        let mut flushed = self.activation_flushed.subscribe();
+        self.send_envelope(SignalEnvelope::new("pong", json!({"activated_handover_id":id})))?;
+        tokio::time::timeout(Duration::from_secs(2), flushed.wait_for(|value| value == id)).await
+            .map_err(|_| "Unable to flush transfer confirmation")?.map_err(|_| "Host disconnected")?;
+        Ok(())
     }
 
     pub fn trigger_reconnect(&self) {
@@ -276,6 +296,9 @@ pub async fn join_room_runtime<R: tauri::Runtime>(
     };
 
     let runtime = Arc::new(PeerRuntime {
+        incoming: StdMutex::new(None),
+        activation_flushed: watch::channel(String::new()).0,
+        committed: watch::channel(String::new()).0,
         local_peer_id: StdMutex::new(hs.assigned_peer_id),
         state: RwLock::new(initial_snap.clone()),
         outbound: StdMutex::new(Outbound {
@@ -364,6 +387,7 @@ async fn supervise<R: tauri::Runtime>(
 ) {
     loop {
         drive_socket(&runtime, &app, socket, rx).await;
+        runtime.incoming.lock().unwrap().take();
         runtime.outbound.lock().unwrap().tx = None;
         let snapshot = {
             let mut state = runtime.state.write().await;
@@ -455,6 +479,11 @@ async fn drive_socket<R: tauri::Runtime>(
             if sink.send(Message::Text(text.into())).await.is_err() {
                 break;
             }
+            if env.msg_type == "pong" {
+                if let Some(id) = env.payload["activated_handover_id"].as_str() {
+                    runtime.activation_flushed.send_replace(id.to_owned());
+                }
+            }
         }
     };
     let reader = async {
@@ -518,6 +547,27 @@ async fn handle_peer_incoming<R: tauri::Runtime>(
             let mut snap = runtime.state.write().await;
             snap.host_instance_id = host_instance_id;
             emit_state(app, &snap);
+        }
+        "handover_req" => {
+            if let Ok(req) = serde_json::from_value::<Request>(env.payload) {
+                let snap = runtime.state.read().await;
+                if req.channel_id != snap.channel_id || req.mode != snap.mode { return; }
+                drop(snap);
+                *runtime.incoming.lock().unwrap() = Some((req.clone(), tokio::time::Instant::now() + Duration::from_secs(15)));
+                HandoverEvent::IncomingRequest(req).emit(app);
+            }
+        }
+        "handover_invite" => {
+            if let Ok(invite) = serde_json::from_value::<Migration>(env.payload) {
+                let Ok(parsed) = decode_invite(&invite.invite_code) else { return };
+                let snap = runtime.state.read().await;
+                if !invite.invite_code.starts_with("lv2:") || parsed.channel_id != snap.channel_id ||
+                    invite.channel_id != snap.channel_id || parsed.mode != snap.mode ||
+                    invite.new_host_instance_id == snap.host_instance_id || Some(&parsed.fp) == snap.fingerprint.as_ref() { return; }
+                let from_host_instance_id = snap.host_instance_id.clone();
+                drop(snap);
+                HandoverEvent::Migrating { invite, stay_as_peer: true, from_host_instance_id }.emit(app);
+            }
         }
         "room_state" => {
             let host_instance_id = env
@@ -608,6 +658,9 @@ async fn handle_peer_incoming<R: tauri::Runtime>(
             let _ = runtime.send_envelope(SignalEnvelope::new("pong", json!({ "ts": ts })));
         }
         "pong" => {
+            if let Some(id) = env.payload["committed_handover_id"].as_str() {
+                runtime.committed.send_replace(id.to_string());
+            }
             if let Some(ts) = env.payload.get("ts").and_then(|v| v.as_u64()) {
                 let now = Utc::now().timestamp_millis() as u64;
                 let rtt = now.saturating_sub(ts);

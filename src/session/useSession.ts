@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { useHandover } from "./useHandover.ts";
 import { listen } from "@tauri-apps/api/event";
 import type {
   CertModeSetting,
@@ -183,7 +184,7 @@ export function useSession() {
           password: password || null,
         });
         setRoomState((prev) =>
-          prev.active && prev.channel_id === snap.channel_id &&
+          prev.active && prev.host_instance_id === snap.host_instance_id && prev.channel_id === snap.channel_id &&
           (prev.signaling_reconnecting || prev.generation > snap.generation)
             ? prev
             : snap,
@@ -256,7 +257,10 @@ export function useSession() {
     }
   }, [appendLog]);
 
+  const handover = useHandover(roomState, joinRoom, stopRoom);
+
   return {
+    ...handover,
     adapters,
     roomState,
     recentRooms,

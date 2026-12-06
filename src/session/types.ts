@@ -148,3 +148,32 @@ export interface VoiceStatsSnapshot {
   remoteCandidates: string[];
   peerStats: PeerVoiceStats[];
 }
+
+export interface HandoverRequest {
+  handover_id: string;
+  from_peer_id: string;
+  from_nickname: string;
+  channel_id: string;
+  mode: ChannelMode;
+  max_members: number;
+  password_protected: boolean;
+}
+
+export interface MigrationInvite {
+  handover_id: string;
+  channel_id: string;
+  new_host_instance_id: string;
+  new_host_peer_id: string;
+  new_host_nickname: string;
+  invite_code: string;
+  password_required: boolean;
+  stay_as_peer: boolean;
+  from_host_instance_id: string;
+}
+
+export type HandoverEvent =
+  | ({ status: "incoming_request" } & HandoverRequest)
+  | ({ status: "migrating" } & MigrationInvite)
+  | { status: "rejected" | "failed"; handover_id: string; reason: string }
+  | { status: "timeout"; handover_id: string }
+  | { status: "completed"; handover_id: string };

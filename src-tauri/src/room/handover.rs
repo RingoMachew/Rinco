@@ -1,0 +1,393 @@
+use super::{host::HostRuntime, protocol::SignalEnvelope, ActiveSession, RoomManager};
+use crate::{network::decode_invite, security::CertMode, storage::ChannelMode};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::sync::Arc;
+use tauri::{AppHandle, Emitter, Runtime};
+use tokio::time::{Duration, Instant};
+use uuid::Uuid;
+
+const TIMEOUT: Duration = Duration::from_secs(15);
+pub struct PendingHandover {
+    id: String,
+    target: String,
+    stay: bool,
+    deadline: Instant,
+    ready: Option<Migration>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Request {
+    pub handover_id: String,
+    #[serde(default)]
+    pub activation_receipt: bool,
+    pub from_peer_id: String,
+    pub from_nickname: String,
+    pub channel_id: String,
+    pub mode: ChannelMode,
+    pub max_members: usize,
+    pub password_protected: bool,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Migration {
+    pub handover_id: String,
+    pub channel_id: String,
+    pub new_host_instance_id: String,
+    pub new_host_peer_id: String,
+    pub new_host_nickname: String,
+    pub invite_code: String,
+    pub password_required: bool,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum HandoverEvent {
+    IncomingRequest(Request),
+    Migrating {
+        #[serde(flatten)]
+        invite: Migration,
+        stay_as_peer: bool,
+        from_host_instance_id: String,
+    },
+    Rejected {
+        handover_id: String,
+        reason: String,
+    },
+    Timeout {
+        handover_id: String,
+    },
+    Failed {
+        handover_id: String,
+        reason: String,
+    },
+    Completed {
+        handover_id: String,
+    },
+}
+impl HandoverEvent {
+    pub fn emit<R: Runtime>(&self, app: &AppHandle<R>) {
+        let _ = app.emit("room://handover", self);
+    }
+}
+
+impl HostRuntime {
+    pub async fn request_handover<R: Runtime>(
+        self: &Arc<Self>,
+        app: AppHandle<R>,
+        target: String,
+        stay: bool,
+    ) -> Result<String, String> {
+        let id = Uuid::new_v4().to_string();
+        let deadline = Instant::now() + TIMEOUT;
+        {
+            let mut st = self.state.write().await;
+            if st.pending_handover.is_some() || st.transferring {
+                return Err("Transfer already in progress".into());
+            }
+            let peer = st.peers.get(&target).ok_or("Member is offline")?;
+            if !peer
+                .summary
+                .capabilities
+                .iter()
+                .any(|cap| cap == "host_handover_v1")
+            {
+                return Err("Selected member does not support host transfer".into());
+            }
+            let request = Request {
+                activation_receipt: true,
+                handover_id: id.clone(),
+                from_peer_id: self.local_peer_id.clone(),
+                from_nickname: st.local_profile.0.clone(),
+                channel_id: self.channel_id.clone(),
+                mode: self.mode,
+                max_members: st.max_members,
+                password_protected: self.auth.is_password_protected(),
+            };
+            peer.tx
+                .send(SignalEnvelope::new("handover_req", json!(request)))
+                .map_err(|_| "Member is offline")?;
+            st.pending_handover = Some(PendingHandover {
+                id: id.clone(),
+                target,
+                stay,
+                deadline,
+                ready: None,
+            });
+        }
+        let weak = Arc::downgrade(self);
+        let timer_id = id.clone();
+        let mut stop = self.shutdown_tx.subscribe();
+        tokio::spawn(async move {
+            let mut expires = deadline;
+            loop {
+                tokio::select! { _ = stop.changed() => return, _ = tokio::time::sleep_until(expires) => {} }
+                let Some(host) = weak.upgrade() else { return };
+                let mut st = host.state.write().await;
+                let Some(p) = &st.pending_handover else {
+                    return;
+                };
+                if p.id != timer_id {
+                    return;
+                }
+                if p.deadline > Instant::now() {
+                    expires = p.deadline;
+                    continue;
+                }
+                st.pending_handover = None;
+                drop(st);
+                HandoverEvent::Timeout {
+                    handover_id: timer_id,
+                }
+                .emit(&app);
+                return;
+            }
+        });
+        Ok(id)
+    }
+
+    pub async fn handover_response<R: Runtime>(
+        self: &Arc<Self>,
+        sender: &str,
+        env: &SignalEnvelope,
+        app: Option<&AppHandle<R>>,
+    ) {
+        let mut st = self.state.write().await;
+        let Some(p) = &st.pending_handover else {
+            return;
+        };
+        if p.target != sender || env.payload["handover_id"] != p.id || Instant::now() >= p.deadline
+        {
+            return;
+        }
+        let id = p.id.clone();
+        if env.msg_type == "handover_reject" {
+            st.pending_handover = None;
+            drop(st);
+            if let Some(app) = app {
+                HandoverEvent::Rejected {
+                    handover_id: id,
+                    reason: env.payload["reason"]
+                        .as_str()
+                        .unwrap_or("Transfer declined")
+                        .chars()
+                        .take(160)
+                        .collect(),
+                }
+                .emit(app);
+            }
+            return;
+        }
+        if p.ready.is_some() {
+            return;
+        }
+        let Some(code) = env.payload["invite_code"].as_str() else {
+            return;
+        };
+        if !code.starts_with("lv2:") || code.len() != 70 {
+            return;
+        }
+        let Ok(parsed) = decode_invite(code) else {
+            return;
+        };
+        let Some(instance) = env.payload["new_host_instance_id"].as_str() else {
+            return;
+        };
+        let Some(required) = env.payload["password_required"].as_bool() else {
+            return;
+        };
+        if parsed.channel_id != self.channel_id
+            || parsed.mode != self.mode
+            || parsed.fp == self.fingerprint
+            || Uuid::parse_str(instance).is_err()
+            || instance == self.host_instance_id
+        {
+            return;
+        }
+        let Some(peer) = st.peers.get(sender) else {
+            return;
+        };
+        let invite = Migration {
+            handover_id: id.clone(),
+            channel_id: self.channel_id.clone(),
+            new_host_instance_id: instance.into(),
+            new_host_peer_id: format!("host-{}", &instance[..8]),
+            new_host_nickname: peer.summary.nickname.clone(),
+            invite_code: code.into(),
+            password_required: required,
+        };
+        // Explicit receipt on the existing authenticated socket prevents a late ready
+        // from promoting a peer after the original host's deadline.
+        let receipt = env.payload["activation_receipt"].as_bool().unwrap_or(false);
+        if receipt
+            && peer
+                .tx
+                .send(SignalEnvelope::new(
+                    "pong",
+                    json!({"committed_handover_id": id}),
+                ))
+                .is_err()
+        {
+            return;
+        }
+        let pending = st.pending_handover.as_mut().unwrap();
+        pending.ready = Some(invite);
+        pending.deadline = Instant::now() + TIMEOUT;
+        drop(st);
+        if !receipt {
+            self.finish_handover(sender, &id, app).await;
+        }
+    }
+
+    pub async fn finish_handover<R: Runtime>(
+        self: &Arc<Self>,
+        sender: &str,
+        id: &str,
+        app: Option<&AppHandle<R>>,
+    ) {
+        let mut st = self.state.write().await;
+        let Some(p) = &mut st.pending_handover else {
+            return;
+        };
+        if p.target != sender || p.id != id || Instant::now() >= p.deadline {
+            return;
+        }
+        let Some(invite) = p.ready.take() else { return };
+        let stay = p.stay;
+        let recipients: Vec<_> = st
+            .peers
+            .iter()
+            .filter(|(pid, _)| pid.as_str() != sender)
+            .map(|(_, p)| p.tx.clone())
+            .collect();
+        st.pending_handover = None;
+        st.transferring = true;
+        drop(st);
+        let msg = SignalEnvelope::new("handover_invite", json!(invite));
+        for tx in recipients {
+            let _ = tx.send(msg.clone());
+        }
+        let host = self.clone();
+        let app = app.cloned();
+        let mut stop = self.shutdown_tx.subscribe();
+        tokio::spawn(async move {
+            tokio::select! { _ = stop.changed() => return, _ = tokio::time::sleep(Duration::from_millis(250)) => {} }
+            host.shutdown().await;
+            if let Some(app) = app {
+                HandoverEvent::Migrating {
+                    invite,
+                    stay_as_peer: stay,
+                    from_host_instance_id: host.host_instance_id.clone(),
+                }
+                .emit(&app);
+            }
+        });
+    }
+}
+
+impl RoomManager {
+    pub async fn request_handover(
+        &self,
+        app: AppHandle,
+        target: String,
+        stay: bool,
+    ) -> Result<String, String> {
+        let ActiveSession::Host(host) = self.active_session().await else {
+            return Err("Only the host can transfer the room".into());
+        };
+        host.request_handover(app, target, stay).await
+    }
+
+    pub async fn reject_handover(&self, id: String, reason: Option<String>) -> Result<(), String> {
+        let ActiveSession::Peer(peer) = self.active_session().await else {
+            return Err("No pending request".into());
+        };
+        peer.take_request(&id)?;
+        peer.send_envelope(SignalEnvelope::new(
+            "handover_reject",
+            json!({"handover_id":id,"reason":reason.unwrap_or_else(||"Transfer declined".into())}),
+        ))
+    }
+
+    pub async fn accept_handover<R: Runtime>(
+        &self,
+        app: AppHandle<R>,
+        id: String,
+        bind_ip: String,
+        port: u16,
+        cert_mode: CertMode,
+        mode: ChannelMode,
+        channel_id: String,
+        max_members: usize,
+        nickname: String,
+        password: Option<String>,
+        strict: bool,
+    ) -> Result<(), String> {
+        let ActiveSession::Peer(peer) = self.active_session().await else {
+            return Err("No pending request".into());
+        };
+        let request = peer.take_request(&id)?;
+        let promotion: Result<(), String> = async {
+            if channel_id != request.channel_id || mode != request.mode || max_members != request.max_members {
+                return Err("Room parameters changed".into());
+            }
+            let (host, _) = super::host::start_host_runtime(app.clone(), &self.data_dir, bind_ip, port, cert_mode,
+                mode, max_members, nickname, password, strict, Some(channel_id)).await?;
+            let result = async {
+                if peer.state.read().await.fingerprint.as_ref() == Some(&host.fingerprint) { return Err("The new host needs a different TLS identity".into()); }
+                let mut receipt = peer.committed.subscribe();
+                peer.send_envelope(SignalEnvelope::new("handover_ready",json!({"handover_id":id,"invite_code":host.invite_code,
+                    "activation_receipt":request.activation_receipt, "new_host_instance_id":host.host_instance_id,"password_required":host.auth.is_password_protected()})))?;
+                if request.activation_receipt {
+                    let _receipt = tokio::time::timeout(TIMEOUT, receipt.wait_for(|committed| committed == &id)).await
+                    .map_err(|_| "Transfer confirmation timed out")?.map_err(|_| "Host disconnected")?;
+                } else {
+                    tokio::time::sleep(Duration::from_millis(150)).await;
+                }
+                let mut session = self.session.lock().await;
+                if !matches!(&*session, ActiveSession::Peer(old) if Arc::ptr_eq(old, &peer)) { return Err("Room changed".into()); }
+                *session = ActiveSession::Host(host.clone());
+                Ok(())
+            }.await;
+            if result.is_err() { host.shutdown().await; return result; }
+            let flushed = if request.activation_receipt { peer.confirm_activation(&id).await } else { Ok(()) };
+            if let Err(reason) = flushed {
+                // Restore the original session only if the user is still in this room.
+                let mut session = self.session.lock().await;
+                let restored = matches!(&*session, ActiveSession::Host(current) if Arc::ptr_eq(current, &host));
+                if restored { *session = ActiveSession::Peer(peer.clone()); }
+                drop(session);
+                if !restored { peer.shutdown().await; }
+                host.shutdown().await;
+                return Err(reason);
+            }
+            peer.shutdown().await;
+            let snapshot = host.snapshot().await;
+            let session = self.session.lock().await;
+            if !matches!(&*session, ActiveSession::Host(current) if Arc::ptr_eq(current, &host)) {
+                return Err("Room changed during transfer".into());
+            }
+            super::emit_state(&app,&snapshot);
+            drop(session);
+            host.activated.send_replace(true);
+            HandoverEvent::Completed { handover_id: id.clone() }.emit(&app);
+            Ok(())
+        }.await;
+        if let Err(ref reason) = promotion {
+            let _ = peer.send_envelope(SignalEnvelope::new(
+                "handover_reject",
+                json!({"handover_id":id,"reason":"Unable to start or confirm the new host"}),
+            ));
+            HandoverEvent::Failed {
+                handover_id: id,
+                reason: reason.clone(),
+            }
+            .emit(&app);
+        }
+        promotion
+    }
+}
+
+#[cfg(test)]
+#[path = "handover_tests.rs"]
+mod tests;

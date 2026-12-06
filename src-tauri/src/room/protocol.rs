@@ -7,7 +7,7 @@ use tauri::{AppHandle, Emitter};
 use uuid::Uuid;
 
 pub const PROTOCOL_VERSION: u8 = 1;
-pub const CAPABILITIES: [&str; 1] = ["voice_mesh_v1"];
+pub const CAPABILITIES: [&str; 2] = ["voice_mesh_v1", "host_handover_v1"];
 pub const MAX_ROOM_MEMBERS: usize = 10;
 
 pub const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);

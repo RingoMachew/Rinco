@@ -1,3 +1,4 @@
+import { HandoverModal } from "./modals/HandoverModal";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toFriendlyError } from "../session/errorTranslator";
 import { useSession } from "../session/useSession";
@@ -76,6 +77,7 @@ export function RincoApp() {
     joinRoom,
     stopRoom,
     retrySignaling,
+    handoverState, requestHandover, acceptHandover, rejectHandover, completeHandoverJoin, dismissHandover,
     setMaxMembers,
     updateNickname,
   } = useSession();
@@ -164,6 +166,13 @@ export function RincoApp() {
   const [activeView, setActiveView] = useState<ActiveNavView>({
     kind: "quick-call",
   });
+  const [transferOpen, setTransferOpen] = useState(false);
+  useEffect(() => {
+    setTransferOpen(false);
+  }, [roomState.host_instance_id]);
+  useEffect(() => {
+    if (handoverState.leftAfterTransfer) setActiveView({ kind: "quick-call" });
+  }, [handoverState.leftAfterTransfer]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [createChannelOpen, setCreateChannelOpen] = useState(false);
   const [localChannels, setLocalChannels] = useState<LocalChannelItem[]>(() =>
@@ -458,6 +467,13 @@ export function RincoApp() {
       />
 
       <main className="flex-1 flex flex-col min-w-0 min-h-0 relative bg-base">
+        {(handoverState.statusMessage || handoverState.pendingTarget || handoverState.working) && !handoverState.migration && (
+          <div role="status" className="flex items-center justify-between bg-elevated border-b border-border-subtle px-5 py-2 text-sm">
+            {handoverState.pendingTarget ? "Waiting for the member to accept the transfer…" :
+              handoverState.working ? "Transferring host…" : handoverState.statusMessage}
+            {!handoverState.pendingTarget && !handoverState.working && <button onClick={dismissHandover}>Dismiss</button>}
+          </div>
+        )}
         {globalBanner && (
           <div
             className={`px-5 py-2 border-b text-[12px] flex items-center justify-between gap-3 shrink-0 ${
@@ -553,6 +569,8 @@ export function RincoApp() {
             />
           ) : isViewingActiveQuickRoom || isViewingActiveChannel ? (
             <VoiceRoomView
+              onTransferHost={() => { dismissHandover(); setTransferOpen(true); }}
+              transferPending={!!handoverState.pendingTarget}
               channelDisplayName={selectedChannel?.name}
               roomState={roomState}
               stats={stats}
@@ -626,6 +644,23 @@ export function RincoApp() {
         </div>
       </main>
 
+      {(transferOpen || handoverState.incomingRequest || handoverState.migration) && (
+        <HandoverModal
+          key={handoverState.incomingRequest?.handover_id ?? handoverState.migration?.handover_id ?? "request"}
+          peers={roomState.peers.filter(p => p.role !== "host" && p.capabilities.includes("host_handover_v1"))}
+          request={handoverState.incomingRequest} migration={handoverState.migration}
+          status={handoverState.statusMessage} busy={handoverState.working}
+          onRequest={(target, stay) => { setTransferOpen(false); void requestHandover(target, stay); }}
+          onAccept={(port, password) => void acceptHandover({ port, password, bindIp: selectedIp,
+            certMode: settings.cert_mode, nickname: settings.nickname, strictSubnetOnly: settings.strict_subnet_only })}
+          onJoin={password => void completeHandoverJoin(password)}
+          onCancel={() => {
+            setTransferOpen(false);
+            if (handoverState.incomingRequest) void rejectHandover();
+            else dismissHandover();
+          }}
+        />
+      )}
       <SettingsModal
         shortcutToggleCount={shortcutToggleCount}
         open={settingsOpen}

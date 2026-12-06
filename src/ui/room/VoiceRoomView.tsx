@@ -27,6 +27,8 @@ import { WaveformChart } from "../WaveformChart";
 import { VoiceDock } from "./VoiceDock";
 
 interface VoiceRoomViewProps {
+  onTransferHost: () => void;
+  transferPending: boolean;
   channelDisplayName?: string;
   roomState: RoomStateSnapshot;
   stats: VoiceStatsSnapshot;
@@ -63,6 +65,8 @@ const CAPACITY_OPTIONS = [2, 3, 4, 5, 6, 7, 8, 9, 10];
 
 export function VoiceRoomView({
   channelDisplayName,
+  transferPending,
+  onTransferHost,
   roomState,
   stats,
   adapters,
@@ -97,7 +101,6 @@ export function VoiceRoomView({
   const [showChatPanel, setShowChatPanel] = useState(
     roomState.mode === "persistent",
   );
-  const [handoverTip, setHandoverTip] = useState(false);
   const [showPathDetail, setShowPathDetail] = useState(false);
 
   const peerStatsMap = useMemo(() => {
@@ -237,12 +240,10 @@ export function VoiceRoomView({
           {roomState.role === "host" && (
             <button
               type="button"
-              onClick={() => {
-                setHandoverTip(true);
-                window.setTimeout(() => setHandoverTip(false), 2600);
-              }}
+              onClick={onTransferHost}
+              disabled={roomState.peers.length < 2 || transferPending}
               className="px-2.5 py-1.5 rounded-lg text-[12px] font-medium text-fg-secondary hover:text-fg hover:bg-elevated transition-colors"
-              title="Host handover (Stage 2)"
+              title={roomState.peers.length < 2 ? "Another member must be online" : "Transfer this room to another member"}
             >
               Transfer Host
             </button>
@@ -273,14 +274,6 @@ export function VoiceRoomView({
           </button>
         </div>
       </header>
-
-      {handoverTip && (
-        <div className="px-5 py-2 bg-elevated border-b border-border-subtle text-[12px] text-fg-secondary flex items-center justify-between">
-          <span>
-            Guided Host Handover is scheduled for Stage 2. UI slot is ready.
-          </span>
-        </div>
-      )}
 
       {showPathDetail && (
         <div

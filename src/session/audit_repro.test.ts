@@ -106,3 +106,90 @@ test("the create button becomes disabled when busy reaches the form", async (t) 
   await render();
   assert.equal(submit().disabled, true);
 });
+
+async function handoverProbe(t, role = "peer") {
+  let session;
+  let snapshot;
+  const calls = [];
+  let failJoin = false;
+  const render = mountProbe(t, () => { session = useSession(); });
+  mockIPC((cmd, args) => {
+    calls.push({ cmd, args });
+    if (cmd === "cmd_join_room") {
+      if (failJoin) throw new Error("Host unreachable");
+      return { ...snapshot, host_instance_id: "new-host" };
+    }
+    if (cmd === "cmd_request_handover") return "transfer";
+    return [];
+  }, { shouldMockEvents: true });
+  await render();
+  snapshot = { ...session.roomState, active: true, channel_id: "channel", role,
+    local_peer_id: "self", host_instance_id: "old-host", peers: [{ peer_id: "self", nickname: "Alice" }] };
+  await act(async () => { await emit("room://state", snapshot); });
+  return {
+    get: () => session, calls,
+    failJoin: value => { failJoin = value; },
+    event: payload => act(async () => {
+      await emit("room://handover", { handover_id: "transfer", channel_id: "channel", from_host_instance_id: "old-host", ...payload });
+    }),
+  };
+}
+
+test("an incoming transfer can be declined or accepted with the requested channel and capacity", async t => {
+  const probe = await handoverProbe(t);
+  const request = { status: "incoming_request", from_nickname: "Old host", mode: "persistent", max_members: 6 };
+  await probe.event(request);
+  assert.equal(probe.get().handoverState.incomingRequest.from_nickname, "Old host");
+  await act(async () => probe.get().rejectHandover());
+  assert.equal(probe.calls.find(c => c.cmd === "cmd_reject_handover").args.handoverId, "transfer");
+  assert.equal(probe.get().roomState.active, true);
+  await probe.event(request);
+  await act(async () => probe.get().acceptHandover({ password: "", port: 0 }));
+  const accept = probe.calls.find(c => c.cmd === "cmd_accept_handover").args;
+  assert.deepEqual([accept.channelId, accept.maxMembers, accept.password], ["channel", 6, null]);
+  assert.equal(probe.get().handoverState.incomingRequest, null);
+});
+
+test("host timeout and rejection clear pending transfer and preserve the current room", async t => {
+  const probe = await handoverProbe(t, "host");
+  for (const status of ["timeout", "rejected"]) {
+    await act(async () => probe.get().requestHandover("target", true));
+    assert.equal(probe.get().handoverState.pendingTarget, "target");
+    await probe.event({ status, reason: "Declined" });
+    assert.equal(probe.get().handoverState.pendingTarget, null);
+    assert.equal(probe.get().roomState.host_instance_id, "old-host");
+    assert.equal(probe.get().roomState.active, true);
+  }
+  assert.ok(!probe.calls.some(c => c.cmd === "cmd_stop_room"));
+});
+
+test("password-free migration joins automatically and an unreachable host can be retried", async t => {
+  const probe = await handoverProbe(t);
+  probe.failJoin(true);
+  await probe.event({ status: "migrating", stay_as_peer: true, invite_code: "new-invite", password_required: false });
+  assert.match(probe.get().handoverState.statusMessage, /Migration failed/);
+  probe.failJoin(false);
+  await act(async () => probe.get().completeHandoverJoin(""));
+  const joins = probe.calls.filter(c => c.cmd === "cmd_join_room");
+  assert.equal(joins.length, 2);
+  assert.deepEqual(joins[0].args, { inviteCode: "new-invite", nickname: "Alice", password: null });
+  assert.equal(probe.get().roomState.host_instance_id, "new-host");
+});
+
+test("password migration waits for entry and keeps the invite bound to the new host", async t => {
+  const probe = await handoverProbe(t);
+  await probe.event({ status: "migrating", stay_as_peer: true, invite_code: "new-invite", password_required: true });
+  assert.ok(!probe.calls.some(c => c.cmd === "cmd_join_room"));
+  assert.equal(probe.get().handoverState.passwordPromptForInvite.invite_code, "new-invite");
+  await act(async () => probe.get().completeHandoverJoin("fixture"));
+  assert.equal(probe.calls.find(c => c.cmd === "cmd_join_room").args.password, "fixture");
+  assert.equal(probe.get().handoverState.passwordPromptForInvite, null);
+});
+
+test("former host choosing leave stops the room without joining the successor", async t => {
+  const probe = await handoverProbe(t, "host");
+  await probe.event({ status: "migrating", stay_as_peer: false, password_required: true });
+  assert.equal(probe.get().roomState.active, false);
+  assert.equal(probe.get().handoverState.leftAfterTransfer, 1);
+  assert.ok(!probe.calls.some(c => c.cmd === "cmd_join_room"));
+});
