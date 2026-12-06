@@ -1,3 +1,4 @@
+import { toFriendlyError } from "../../session/errorTranslator";
 import { useState } from "react";
 import { IconEye, IconEyeOff, IconHash, IconLock, IconRadio, IconRefresh } from "../Icons";
 import type { LocalChannelItem } from "../layout/Sidebar";
@@ -32,8 +33,8 @@ export function DormantChannelView({
         await new Promise((r) => setTimeout(r, 450));
         setProbeNote("No active host responded. You can start hosting below.");
       }
-    } catch {
-      setProbeNote("Last known host is offline. Click Start as Host to open this channel.");
+    } catch (err) {
+      setProbeNote(toFriendlyError(String(err)).suggestion);
     } finally {
       setProbing(false);
     }
@@ -106,7 +107,7 @@ export function DormantChannelView({
               className="inline-flex items-center justify-center gap-1.5 py-2 px-3.5 rounded-lg bg-highest hover:bg-border-strong disabled:opacity-50 border border-border-subtle text-fg text-[13px] font-medium transition-colors"
             >
               <IconRefresh size={14} className={probing ? "animate-spin" : ""} />
-              <span>Probe Again</span>
+              <span>{channel.inviteCode ? "Reconnect" : "Probe Again"}</span>
             </button>
           </div>
 

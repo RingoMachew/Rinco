@@ -60,7 +60,7 @@ export function RincoApp() {
   const {
     adapters,
     roomState,
-    recentRooms,
+    recentRooms, removeRecentRoom, reports, sendMemberReport, reportUnavailable,
     logs,
     loggingEnabled,
     setLoggingEnabled,
@@ -172,6 +172,8 @@ export function RincoApp() {
   useEffect(() => {
     if (handoverState.leftAfterTransfer) setActiveView({ kind: "quick-call" });
   }, [handoverState.leftAfterTransfer]);
+  const [dismissedReport, setDismissedReport] = useState("");
+  const [openReports, setOpenReports] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [createChannelOpen, setCreateChannelOpen] = useState(false);
   const [localChannels, setLocalChannels] = useState<LocalChannelItem[]>(() =>
@@ -226,10 +228,11 @@ export function RincoApp() {
       map.set(ch.channelId, ch);
     }
     for (const r of recentRooms) {
-      if (r.mode === "persistent" && !map.has(r.channel_id)) {
+      if (r.mode === "persistent") {
         map.set(r.channel_id, {
           channelId: r.channel_id,
-          name: r.channel_id,
+          ...map.get(r.channel_id),
+          name: map.get(r.channel_id)?.name ?? r.channel_id,
           lastHostIp: r.host,
           lastPort: r.port,
           inviteCode: r.invite_code,
@@ -450,7 +453,7 @@ export function RincoApp() {
     <div className="h-screen w-screen overflow-hidden flex bg-base text-fg">
       <Sidebar
         activeView={activeView}
-        onSelectView={setActiveView}
+        onSelectView={view => { setOpenReports(false); setActiveView(view); }}
         adapters={adapters}
         selectedIp={selectedIp}
         onRefreshAdapters={refreshAdapters}
@@ -548,7 +551,7 @@ export function RincoApp() {
 
         <div className="flex-1 min-h-0">
           {activeView.kind === "diagnostics" ? (
-            <DiagnosticsView
+            <DiagnosticsView reports={reports} openReports={openReports}
               shortcutToggleCount={shortcutToggleCount}
               roomState={roomState}
               stats={stats}
@@ -568,6 +571,10 @@ export function RincoApp() {
             />
           ) : isViewingActiveQuickRoom || isViewingActiveChannel ? (
             <VoiceRoomView
+              latestReport={reports[0]?.id === dismissedReport ? undefined : reports[0]}
+              reportUnavailable={reportUnavailable} onSendReport={sendMemberReport}
+              onDismissReport={() => setDismissedReport(reports[0]?.id ?? "")}
+              onViewReports={() => { setOpenReports(true); setActiveView({ kind: "diagnostics" }); }}
               onTransferHost={() => { dismissHandover(); setTransferOpen(true); }}
               transferPending={!!handoverState.pendingTarget}
               channelDisplayName={selectedChannel?.name}
@@ -612,7 +619,7 @@ export function RincoApp() {
                 await changeOutputDevice(id);
               }}
               onLeaveRoom={stopRoom}
-              onOpenDiagnostics={() => setActiveView({ kind: "diagnostics" })}
+              onOpenDiagnostics={() => { setOpenReports(false); setActiveView({ kind: "diagnostics" }); }}
             />
           ) : activeView.kind === "channel" && selectedChannel ? (
             <DormantChannelView
@@ -637,6 +644,7 @@ export function RincoApp() {
               }}
               onStartHost={handleStartQuickHost}
               onJoinRoom={handleJoinQuickRoom}
+              onRemoveRecentRoom={removeRecentRoom}
               recentRooms={recentRooms}
             />
           )}

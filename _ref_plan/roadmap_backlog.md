@@ -4,7 +4,7 @@
 > **维护规则（必读）**：**后续每一次会话启动前都应先阅读本文件**；每完成一个补丁、工作包、真机验收或新增需求决策后，必须同步更新本文件中的状态、验收证据与变更日志。
 
 **最后更新日期**：2026-12-06  
-**当前阶段**：阶段 1 — 基础语音闭环（**全部开发工作包 WP-1A ~ WP-1D.2 验收通过** → 进入阶段 1 真机联测验收、文档冻结、`AGENTS.md` 编写与 `v0.2.0-stage1` 封板，随后转交 GPT 执行阶段 2 编码）
+**当前阶段**：阶段 2 — 房主交接、桌面体验与反馈闭环（**全部开发包 WP-2A.1 / 2A.2 / 2B / 2C 验收通过** → 推送 WP-2C 后可做阶段 2 封板文档更新，随后进入阶段 3 压测与阶段 4 `v1.0.0` 交付）
 
 ---
 
@@ -114,8 +114,8 @@
 - [x] **主动「交接并重连」（WP-2A.2 已验收通过）**：已完成 `handover_req` / `handover_ready` / `handover_reject` / `handover_invite`（及防脑裂激活回执）完整流程；独立拆分为 `room/handover.rs`、`useHandover.ts`、`HandoverModal.tsx`；严格验证新 256-bit TLS 指纹、密码零广播、目标拒绝/15s 超时/绑定失败无损保留原房间通话。
 - [x] **房主异常离线保活与弱网两级自愈（WP-2A.1 已验收通过）**：WSS 断连或 15s 心跳超时后保持 `active=true`、`signaling_reconnecting=true`，**绝不销毁仍在正常通话的成员间 WebRTC 会话**；后台按 `2s→4s→8s→15s` 严格验 256-bit 指纹自动重连（网卡恢复/手动重试可立即唤醒，致命鉴权拒绝自动熔断）；前端落地 WebRTC 两级自愈（ICE `disconnected` 4s 主动重启 + 连续失败仅原地重建故障 `PeerSession`、严格不波及健康对端）。
 - [x] **系统托盘与桌面生命周期（WP-2B 已验收通过）**：已完成 `desktop/tray.rs`（左键恢复窗口、托盘菜单同步静音与入房态、可配置关闭最小化到托盘 `minimize_to_tray_on_close`）与 `desktop/power.rs`（Windows 隐藏消息窗口监听锁屏 `WTS_SESSION_LOCK` 与休眠 `PBT_APMSUSPEND`，触发 `desktop://force-mute` 仅静音绝不自动开麦，`auto_mute_on_lock` 可配置）。
-- [ ] **持久化设备证书一键重连**：依托 `PersistentDevice` 证书与 `SavedChannelEntry.trusted_fingerprints`，打通「最近房间」免重复核验一键重连。
-- [ ] **成员一键反馈问题给房主（响应需求 #8）**：新增 WSS `member_report` 消息类型（含用户简短备注 + 脱敏后的 RTT/丢包/JitterBuffer/ICE 状态快照，禁止携带敏感信息），房主端弹窗/角标提醒并做频率限流防刷屏。
+- [x] **持久化设备证书一键重连（WP-2C 已验收通过）**：`RecentRoom` 扩展向下兼容 `trusted_fingerprints`（每频道最多 8 个去重 256-bit 指纹）与 `remove_recent_room`，支持 Quick Call `Trusted` 标记、一键重连与移除；全程保持 TLS 1.3 256-bit 指纹固定校验，指纹变更时给出明确重新索取邀请码提示。
+- [x] **成员一键反馈问题给房主（WP-2C 已验收通过）**：新增 `room/report.rs`、`useMemberReports.ts`、`ReportIssueModal.tsx`，实现已认证 `member_report` 消息（房主权威覆写发送者、进程密钥防密码泄露 + 路径/SDP 清洗、160 字截断、指标范围钳位、每成员 15s 防刷屏冷却），房主端顶栏实时提醒并在 Diagnostics 新增 `Reports (N)` 查看页。
 
 ---
 
@@ -204,4 +204,5 @@
 | **2026-12-06** | 完成 **WP-2A.1（断联保活、WSS 自动重连与 WebRTC 两级自愈）验收通过**：Rust `client.rs` 重构为 `supervise` 监督循环（断连/15s 超时保活不杀通话、`2s→4s→8s→15s` 退避自动重连、网卡恢复/手动 `cmd_retry_signaling` 立即唤醒、致命鉴权错误熔断、重连后自动重发昵称与语音态）；前端实现 `disconnected` 4s 一级 ICE Restart 与连续失败二级单对端原地重建（8s 冷却/3 次上限，恢复/手动重置预算，健康对端零干扰）；`npm test` 22/22、`npm run build`、`cargo test --offline` 34/34 全绿。 |
 | **2026-12-06** | 完成 **WP-2A.2（主动房主交接 Guided Host Handover）验收通过**：新增 `room/handover.rs`、`room/handover_tests.rs`、`useHandover.ts`、`HandoverModal.tsx`，实现 `handover_req` / `handover_ready` / `handover_reject` / `handover_invite` + 防脑裂激活回执；复用原 `channel_id` 并轮换 `host_instance_id` 与 TLS 指纹，无密码自动迁移、有密码弹窗输入并支持 `Retry Migration`，拒绝/15s 超时/绑定失败零中断保留原房间；`npm test` 27/27、`npm run build`、`cargo test --offline` 38/38（共 65 项）全绿。 |
 | **2026-12-06** | 完成 **WP-2B（系统托盘、关闭最小化到托盘与 Windows 锁屏/休眠自动静音）验收通过**：新增 `desktop/tray.rs` 与 `desktop/power.rs`（严格 `cfg(desktop)` / `cfg(windows)` 隔离），实现托盘菜单与入房/静音文案同步、`CloseRequested` 零盘 I/O 原子决策、Win32 `WTS_SESSION_LOCK` + `PBT_APMSUSPEND` 自动单向静音保护及 `AppSettings` 向下兼容扩展；`npm test` 31/31、`npm run build`、`cargo test --offline` 41/41（共 72 项）全绿。 |
+| **2026-12-06** | 完成 **WP-2C（持久化设备证书信任一键重连 + 成员一键质量反馈 `member_report`）验收通过（阶段 2 全部开发包圆满收官）**：`storage/mod.rs` 引入无持锁写令牌 `WritePermit`、`trusted_fingerprints`（上限 8）与 `remove_recent_room`；新增 `room/report.rs`、`memberReport.ts`、`useMemberReports.ts`、`ReportIssueModal.tsx`，实现权威身份覆写、隐私与指标清洗及 15s 单成员冷却；`npm test` 33/33、`npm run build`、`cargo test --offline` 44/44（共 77 项）全绿。 |
 | **2026-12-05** | 纳入长期规划：在 V1.0 封板后的演进路线中新增「模式 A：WebRTC 原生穿透（轻量公网信令中继 + 可配置 STUN/TURN）」，与模式 0 并存并为 V1.5 移动端提供跨外网基础。 |

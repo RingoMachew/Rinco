@@ -6,7 +6,7 @@ import type { CertModeSetting, HandoverEvent, HandoverRequest, MigrationInvite, 
 type Promotion = { bindIp: string; port: number; certMode: CertModeSetting; nickname: string; password: string; strictSubnetOnly: boolean };
 export function useHandover(room: RoomStateSnapshot,
   join: (code: string, nickname?: string, password?: string) => Promise<RoomStateSnapshot>,
-  stop: () => Promise<void>) {
+  stop: () => Promise<void>, refreshRecentRooms: () => Promise<void>) {
   const [incomingRequest, setIncoming] = useState<HandoverRequest | null>(null);
   const [pendingTarget, setPending] = useState<string | null>(null);
   const [statusMessage, setMessage] = useState("");
@@ -101,6 +101,7 @@ export function useHandover(room: RoomStateSnapshot,
     try {
       await invoke("cmd_accept_handover", { ...options, password: options.password || null,
         handoverId: req.handover_id, channelMode: req.mode, channelId: req.channel_id, maxMembers: req.max_members });
+      void refreshRecentRooms();
     } catch (err) { setMessage(String(err)); }
     finally { setWorking(false); }
   }

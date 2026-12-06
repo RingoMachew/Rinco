@@ -3,6 +3,7 @@ pub mod client;
 pub mod host;
 pub mod handover;
 pub mod protocol;
+mod report;
 
 pub use protocol::*;
 
@@ -190,6 +191,14 @@ impl RoomManager {
                     "is_deafened": is_deafened,
                 }),
             )),
+        }
+    }
+
+    pub async fn send_member_report(&self, note: String, metrics: MemberReportMetrics) -> Result<(), String> {
+        match self.active_session().await {
+            ActiveSession::Peer(peer) => peer.send_report(note, metrics),
+            ActiveSession::Idle => Err("Join a room before sending a report".into()),
+            ActiveSession::Host(_) => Err("Only a room member can report to the host".into()),
         }
     }
 

@@ -260,7 +260,7 @@ async fn handover_frames_require_a_completed_handshake() {
     let tls = tokio_rustls::TlsConnector::from(
         crate::security::build_tls_client_config(&old.fingerprint).unwrap(),
     );
-    for kind in ["handover_req", "handover_ready"] {
+    for kind in ["handover_req", "handover_ready", "member_report"] {
         let tcp = tokio::net::TcpStream::connect(&old.listen_addr)
             .await
             .unwrap();

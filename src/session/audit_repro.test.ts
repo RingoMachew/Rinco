@@ -237,3 +237,37 @@ for (const { enabled, initiallyMuted, reason, expectMute } of [
     assert.equal(logs.filter(m => m === "Microphone auto-muted on system lock/sleep").length, Number(expectMute));
   });
 }
+
+test("member reports belong to the active host instance and clear on stop", async t => {
+  const probe = await handoverProbe(t, "host");
+  const report = { id: "report-1", ts: "2026-12-06T00:00:00Z", host_instance_id: "old-host",
+    from_peer_id: "peer", from_nickname: "Alice", note: "Audio cutting out", metrics: {} };
+  await act(async () => {
+    await emit("room://member-report", { ...report, host_instance_id: "other" });
+    await emit("room://member-report", report);
+  });
+  assert.deepEqual(probe.get().reports, [report]);
+  await act(async () => probe.get().stopRoom());
+  await act(async () => { await emit("room://member-report", report); });
+  assert.deepEqual(probe.get().reports, []);
+});
+
+test("member report IPC selects and sanitizes metrics and permits another send after 15 seconds", async t => {
+  const probe = await handoverProbe(t);
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const dirty = { rtt_ms: 4.8, packet_loss_pct: 220, jitter_ms: Infinity, ice_state: "connected",
+    media_path_status: "/private/path", sdp: "fixture", password: "fixture" };
+  const send = () => probe.get().sendMemberReport("  Audio\n cutting out  ",dirty);
+  await act(async () => { await send(); });
+  const calls = () => probe.calls.filter(c => c.cmd === "cmd_send_member_report");
+  assert.deepEqual(calls()[0].args, { note: "Audio cutting out", metrics: {
+    rtt_ms: 5, packet_loss_pct: 100, jitter_ms: null, ice_state: "connected", media_path_status: "unknown"
+  } });
+  assert.equal(probe.get().reportUnavailable, true);
+  await act(async () => { t.mock.timers.tick(14999); });
+  await assert.rejects(send,/15 seconds/);
+  await act(async () => { t.mock.timers.tick(1); });
+  assert.equal(probe.get().reportUnavailable, false);
+  await act(async () => { await send(); });
+  assert.equal(calls().length,2);
+});

@@ -168,3 +168,22 @@ pub fn emit_network_alert<R: tauri::Runtime>(app: &AppHandle<R>, kind: &str, mes
         },
     );
 }
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MemberReportMetrics {
+    pub rtt_ms: Option<u64>,
+    pub packet_loss_pct: Option<f32>,
+    pub jitter_ms: Option<f32>,
+    pub ice_state: String,
+    pub media_path_status: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MemberReportEvent {
+    pub id: String,
+    pub ts: String,
+    pub from_peer_id: String,
+    pub from_nickname: String,
+    pub note: String,
+    pub metrics: MemberReportMetrics,
+    pub host_instance_id: String,
+}

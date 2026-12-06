@@ -40,6 +40,7 @@ export interface AudioLevels {
 }
 
 export interface RecentRoom {
+  trusted_fingerprints: string[];
   invite_code: string;
   channel_id: string;
   host: string;
@@ -110,6 +111,8 @@ export interface NetworkAlertEvent {
 }
 
 export interface PeerVoiceStats {
+  packetsReceived?: number | null;
+  jitterMs?: number | null;
   peerId: string;
   connectionState: RTCPeerConnectionState | "idle";
   iceConnectionState: RTCIceConnectionState | "idle";
@@ -179,3 +182,21 @@ export type HandoverEvent =
   | { status: "rejected" | "failed"; handover_id: string; reason: string }
   | { status: "timeout"; handover_id: string }
   | { status: "completed"; handover_id: string };
+
+export interface MemberReportMetrics {
+  rtt_ms: number | null;
+  packet_loss_pct: number | null;
+  jitter_ms: number | null;
+  ice_state: string;
+  media_path_status: string;
+}
+
+export interface MemberReportEvent {
+  id: string;
+  ts: string;
+  host_instance_id: string;
+  from_peer_id: string;
+  from_nickname: string;
+  note: string;
+  metrics: MemberReportMetrics;
+}

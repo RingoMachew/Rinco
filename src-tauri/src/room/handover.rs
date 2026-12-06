@@ -322,12 +322,12 @@ impl RoomManager {
         nickname: String,
         password: Option<String>,
         strict: bool,
-    ) -> Result<(), String> {
+    ) -> Result<super::RoomStateSnapshot, String> {
         let ActiveSession::Peer(peer) = self.active_session().await else {
             return Err("No pending request".into());
         };
         let request = peer.take_request(&id)?;
-        let promotion: Result<(), String> = async {
+        let promotion: Result<super::RoomStateSnapshot, String> = async {
             if channel_id != request.channel_id || mode != request.mode || max_members != request.max_members {
                 return Err("Room parameters changed".into());
             }
@@ -349,7 +349,7 @@ impl RoomManager {
                 *session = ActiveSession::Host(host.clone());
                 Ok(())
             }.await;
-            if result.is_err() { host.shutdown().await; return result; }
+            if let Err(err) = result { host.shutdown().await; return Err(err); }
             let flushed = if request.activation_receipt { peer.confirm_activation(&id).await } else { Ok(()) };
             if let Err(reason) = flushed {
                 // Restore the original session only if the user is still in this room.
@@ -371,7 +371,7 @@ impl RoomManager {
             drop(session);
             host.activated.send_replace(true);
             HandoverEvent::Completed { handover_id: id.clone() }.emit(&app);
-            Ok(())
+            Ok(snapshot)
         }.await;
         if let Err(ref reason) = promotion {
             let _ = peer.send_envelope(SignalEnvelope::new(

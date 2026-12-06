@@ -22,6 +22,7 @@ use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 use uuid::Uuid;
 
 pub struct PeerRuntime {
+    password: Option<String>,
     incoming: StdMutex<Option<(Request, tokio::time::Instant)>>,
     activation_flushed: watch::Sender<String>,
     pub(super) committed: watch::Sender<String>,
@@ -46,6 +47,12 @@ impl PeerRuntime {
             return Ok(slot.take().unwrap().0);
         }
         Err("Transfer request expired".into())
+    }
+
+    pub(super) fn send_report(&self, note: String, metrics: super::MemberReportMetrics) -> Result<(), String> {
+        let secret = super::report::ReportSecret::new(self.password.as_deref());
+        let note = super::report::clean_note(&note, secret.as_ref())?;
+        self.send_envelope(SignalEnvelope::new("member_report", json!({"note":note,"metrics":metrics.sanitized()})))
     }
 
     pub fn local_peer_id(&self) -> String {
@@ -296,6 +303,7 @@ pub async fn join_room_runtime<R: tauri::Runtime>(
     };
 
     let runtime = Arc::new(PeerRuntime {
+        password,
         incoming: StdMutex::new(None),
         activation_flushed: watch::channel(String::new()).0,
         committed: watch::channel(String::new()).0,
@@ -365,7 +373,6 @@ pub async fn join_room_runtime<R: tauri::Runtime>(
         runtime.clone(),
         app,
         invite,
-        password,
         socket,
         out_rx,
     ));
@@ -381,7 +388,6 @@ async fn supervise<R: tauri::Runtime>(
     runtime: Arc<PeerRuntime>,
     app: AppHandle<R>,
     invite: InvitePayload,
-    password: Option<String>,
     mut socket: Socket,
     mut rx: mpsc::UnboundedReceiver<SignalEnvelope>,
 ) {
@@ -397,6 +403,7 @@ async fn supervise<R: tauri::Runtime>(
         emit_state(&app, &snapshot);
         emit_network_alert(&app, "signaling_reconnecting", "Signaling reconnecting...");
         let mut delay = 2;
+        let mut warned_about_pin = false;
         loop {
             if *runtime.shutdown_tx.borrow() {
                 return;
@@ -406,7 +413,7 @@ async fn supervise<R: tauri::Runtime>(
                 _ = runtime.retry.notified() => {}
             }
             let nick = runtime.outbound.lock().unwrap().nickname.clone();
-            match connect_with_timeout(&invite, &nick, password.as_deref()).await {
+            match connect_with_timeout(&invite, &nick, runtime.password.as_deref()).await {
                 Ok((next, hs)) => {
                     socket = next;
                     let (tx, next_rx) = mpsc::unbounded_channel();
@@ -460,7 +467,13 @@ async fn supervise<R: tauri::Runtime>(
                     emit_network_alert(&app, "auth_err", &err);
                     return;
                 }
-                Err(_) => delay = (delay * 2).min(15),
+                Err(err) => {
+                    if !warned_about_pin && err.contains("指纹固定校验失败") {
+                        emit_network_alert(&app, "fingerprint_mismatch", "Host certificate fingerprint changed — please ask the host for a fresh invite code");
+                        warned_about_pin = true;
+                    }
+                    delay = (delay * 2).min(15);
+                }
             }
         }
     }

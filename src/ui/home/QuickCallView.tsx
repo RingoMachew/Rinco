@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ListenPortField, parseListenPort } from "../ListenPortField";
 import type { NetworkAdapterInfo, RecentRoom } from "../../session/types";
 import {
+  IconShield,
   IconEye,
   IconEyeOff,
   IconHeadphones,
@@ -22,6 +23,7 @@ interface QuickCallViewProps {
   onStartHost: (password: string, port: number) => Promise<void>;
   onJoinRoom: (inviteCode: string, password: string) => Promise<void>;
   recentRooms: RecentRoom[];
+  onRemoveRecentRoom: (id: string) => Promise<void>;
 }
 
 function formatRelativeTime(iso: string): string {
@@ -48,6 +50,7 @@ export function QuickCallView({
   onStartHost,
   onJoinRoom,
   recentRooms,
+  onRemoveRecentRoom,
 }: QuickCallViewProps) {
   const [port, setPort] = useState("0");
   const [hostPassword, setHostPassword] = useState("");
@@ -66,11 +69,10 @@ export function QuickCallView({
     }
   };
 
-  const handleJoinSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!inviteInput.trim()) return;
+  const join = async (code: string) => {
+    if (!code.trim()) return;
     try {
-      await onJoinRoom(inviteInput.trim(), joinPassword);
+      await onJoinRoom(code.trim(), joinPassword);
       setJoinPassword("");
     } catch {
       // error already surfaced by useSession
@@ -85,7 +87,7 @@ export function QuickCallView({
             Quick Ephemeral Room
           </h1>
           <span className="text-[12px] text-fg-muted">
-            One-time voice rooms · No history saved
+            One-time voice rooms
           </span>
         </div>
       </header>
@@ -186,7 +188,7 @@ export function QuickCallView({
             </form>
 
             <form
-              onSubmit={handleJoinSubmit}
+              onSubmit={e => { e.preventDefault(); void join(inviteInput); }}
               className="p-5 rounded-xl bg-surface border border-border-subtle flex flex-col justify-between gap-5"
             >
               <div className="space-y-4">
@@ -290,6 +292,7 @@ export function QuickCallView({
                       <span className="text-[11px] text-fg-muted tabular-nums">
                         {formatRelativeTime(room.last_used_at)}
                       </span>
+                      {!!room.trusted_fingerprints?.length && <span className="inline-flex items-center gap-1 text-[11px] text-online-text"><IconShield size={12}/>Trusted</span>}
                       <button type="button" disabled={busy} onClick={() => setInviteInput(room.invite_code)}
                         className="rounded-md px-2 py-1 text-[11px] text-fg-secondary hover:bg-highest">Fill</button>
                       <button
@@ -297,12 +300,14 @@ export function QuickCallView({
                         disabled={busy}
                         onClick={() => {
                           setInviteInput(room.invite_code);
-                          void onJoinRoom(room.invite_code, joinPassword);
+                          void join(room.invite_code);
                         }}
                         className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 px-2.5 py-1 rounded-md bg-highest hover:bg-border-strong border border-border-subtle text-[11px] font-medium text-fg transition-opacity"
                       >
                         Reconnect
                       </button>
+                      <button type="button" aria-label={`Remove ${room.channel_id} from recent rooms`} disabled={busy}
+                        onClick={() => void onRemoveRecentRoom(room.channel_id)} className="px-2 text-fg-muted hover:text-fg">×</button>
                     </div>
                   </div>
                 ))

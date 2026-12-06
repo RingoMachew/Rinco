@@ -63,6 +63,23 @@ fn cmd_load_recent_rooms(state: State<'_, AppState>) -> Result<Vec<RecentRoom>, 
 }
 
 #[tauri::command]
+fn cmd_remove_recent_room(state: State<'_, AppState>, channel_id: String) -> Result<Vec<RecentRoom>, String> {
+    state.storage.remove_recent_room(&channel_id)
+}
+
+fn remember_room(state: &AppState, snap: &RoomStateSnapshot) {
+    if let Some(code) = &snap.invite_code {
+        if let Ok(invite) = decode_invite(code) {
+            let _ = state.storage.record_recent_room(RecentRoom {
+                invite_code: code.clone(), channel_id: invite.channel_id, host: invite.host,
+                port: invite.port, mode: invite.mode, last_used_at: Utc::now().to_rfc3339(),
+                trusted_fingerprints: Vec::new(),
+            });
+        }
+    }
+}
+
+#[tauri::command]
 fn cmd_parse_invite(invite_code: String) -> Result<InvitePayload, String> {
     decode_invite(&invite_code)
 }
@@ -102,6 +119,7 @@ async fn cmd_start_host(
         )
         .await?;
 
+    remember_room(&state, &snap);
     Ok(snap)
 }
 
@@ -115,21 +133,12 @@ async fn cmd_join_room(
 ) -> Result<RoomStateSnapshot, String> {
     let settings = state.storage.load_settings()?;
     let resolved_nick = nickname.unwrap_or(settings.nickname);
-    let parsed = decode_invite(&invite_code)?;
     let snap = state
         .room
-        .join_room(app, invite_code.clone(), resolved_nick, password)
+        .join_room(app, invite_code, resolved_nick, password)
         .await?;
 
-    let _ = state.storage.record_recent_room(RecentRoom {
-        invite_code: invite_code.trim().to_string(),
-        channel_id: parsed.channel_id,
-        host: parsed.host,
-        port: parsed.port,
-        mode: parsed.mode,
-        last_used_at: Utc::now().to_rfc3339(),
-    });
-
+    remember_room(&state, &snap);
     Ok(snap)
 }
 
@@ -147,8 +156,10 @@ async fn cmd_reject_handover(state: State<'_, AppState>, handover_id: String, re
 async fn cmd_accept_handover(app: AppHandle, state: State<'_, AppState>, handover_id: String, bind_ip: String, port: u16,
     cert_mode: CertModeSetting, channel_mode: ChannelMode, channel_id: String, max_members: usize,
     nickname: String, password: Option<String>, strict_subnet_only: bool) -> Result<(),String> {
-    state.room.accept_handover(app, handover_id, bind_ip, port, to_security_cert_mode(cert_mode), channel_mode,
-        channel_id, max_members, nickname, password, strict_subnet_only).await
+    let snap = state.room.accept_handover(app, handover_id, bind_ip, port, to_security_cert_mode(cert_mode), channel_mode,
+        channel_id, max_members, nickname, password, strict_subnet_only).await?;
+    remember_room(&state, &snap);
+    Ok(())
 }
 
 #[tauri::command]
@@ -198,6 +209,11 @@ async fn cmd_update_voice_state(
         .room
         .update_voice_state(&app, is_mic_muted, is_deafened)
         .await
+}
+
+#[tauri::command]
+async fn cmd_send_member_report(state: State<'_, AppState>, note: String, metrics: room::MemberReportMetrics) -> Result<(), String> {
+    state.room.send_member_report(note, metrics).await
 }
 
 #[tauri::command]
@@ -288,6 +304,8 @@ pub fn run() {
             cmd_save_settings,
             cmd_sync_tray_state,
             cmd_load_recent_rooms,
+            cmd_remove_recent_room,
+            cmd_send_member_report,
             cmd_parse_invite,
             cmd_start_host,
             cmd_join_room,

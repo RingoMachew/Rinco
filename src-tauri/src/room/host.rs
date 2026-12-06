@@ -27,6 +27,7 @@ use tokio_tungstenite::tungstenite::Message;
 use uuid::Uuid;
 
 pub struct ConnectedPeer {
+    pub(super) last_report: Option<Instant>,
     pub summary: PeerSummary,
     pub tx: mpsc::UnboundedSender<SignalEnvelope>,
     pub last_seen: Arc<StdMutex<Instant>>,
@@ -85,6 +86,7 @@ impl HostRuntime {
         st.peers.insert(
             peer_id.clone(),
             ConnectedPeer {
+                last_report: None,
                 summary: PeerSummary {
                     peer_id,
                     role: "peer".to_string(),
@@ -741,6 +743,7 @@ pub(crate) async fn handle_host_ws_stream<S, R: tauri::Runtime>(
         }
     });
 
+    let mut report_secret = None;
     let mut registered_peer_id: Option<String> = None;
     let mut abort_tx_opt = Some(abort_tx);
     let auth_deadline = tokio::time::Instant::now() + auth_timeout;
@@ -923,7 +926,7 @@ pub(crate) async fn handle_host_ws_stream<S, R: tauri::Runtime>(
                 if runtime.auth.is_password_protected() {
                     let candidate_pwd = env.payload.get("password").and_then(|v| v.as_str());
                     match runtime.auth.verify_password(candidate_pwd).await {
-                        Ok(()) => {}
+                        Ok(()) => { report_secret = super::report::ReportSecret::new(candidate_pwd); }
                         Err(AuthReject::ServerBusy) => {
                             log_host(
                                 app.as_ref(),
@@ -1052,6 +1055,11 @@ pub(crate) async fn handle_host_ws_stream<S, R: tauri::Runtime>(
             "handover_ready" | "handover_reject" => {
                 if let Some(id) = registered_peer_id.as_deref() {
                     runtime.handover_response(id, &env, app.as_ref()).await;
+                }
+            }
+            "member_report" => {
+                if let (Some(sender), Some(app)) = (registered_peer_id.as_deref(), app.as_ref()) {
+                    super::report::receive(&runtime, app, sender, &env.payload, report_secret.as_ref()).await;
                 }
             }
             "profile_update" => {

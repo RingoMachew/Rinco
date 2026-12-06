@@ -1,3 +1,6 @@
+import type { MemberReportEvent, MemberReportMetrics } from "../../session/types";
+import { reportMetrics, metricSummary } from "../../session/memberReport";
+import { ReportIssueModal } from "../modals/ReportIssueModal";
 import { useMemo, useState } from "react";
 import type {
   NetworkAdapterInfo,
@@ -27,6 +30,11 @@ import { WaveformChart } from "../WaveformChart";
 import { VoiceDock } from "./VoiceDock";
 
 interface VoiceRoomViewProps {
+  latestReport?: MemberReportEvent;
+  reportUnavailable: boolean;
+  onSendReport: (note: string, metrics: MemberReportMetrics) => Promise<void>;
+  onViewReports: () => void;
+  onDismissReport: () => void;
   onTransferHost: () => void;
   transferPending: boolean;
   channelDisplayName?: string;
@@ -64,6 +72,7 @@ interface VoiceRoomViewProps {
 const CAPACITY_OPTIONS = [2, 3, 4, 5, 6, 7, 8, 9, 10];
 
 export function VoiceRoomView({
+  latestReport, reportUnavailable, onSendReport, onViewReports, onDismissReport,
   channelDisplayName,
   transferPending,
   onTransferHost,
@@ -97,6 +106,7 @@ export function VoiceRoomView({
   onLeaveRoom,
   onOpenDiagnostics,
 }: VoiceRoomViewProps) {
+  const [reportOpen, setReportOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [showChatPanel, setShowChatPanel] = useState(
     roomState.mode === "persistent",
@@ -226,6 +236,8 @@ export function VoiceRoomView({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          {roomState.active && roomState.role === "peer" && <button type="button"
+            className="rounded-lg border border-border-subtle px-3 py-1.5 text-xs" onClick={() => setReportOpen(true)}>Report Issue</button>}
           {roomState.invite_code && (
             <button
               type="button"
@@ -275,6 +287,16 @@ export function VoiceRoomView({
         </div>
       </header>
 
+      {reportOpen && roomState.active && roomState.role === "peer" && <ReportIssueModal
+        metrics={reportMetrics(stats, primaryRtt, mediaPath.status)} unavailable={reportUnavailable}
+        onSend={onSendReport} onClose={() => setReportOpen(false)}/>}
+      {roomState.role === "host" && latestReport && <aside role="status"
+        className="flex items-center justify-between gap-3 border-b border-warn-border bg-warn-surface px-5 py-2 text-xs text-warn-text">
+        <div className="min-w-0 break-words"><strong>{latestReport.from_nickname}</strong> · {latestReport.note || "Issue reported"}
+          <div>{metricSummary(latestReport.metrics)}</div></div>
+        <button className="shrink-0" onClick={onViewReports}>View in Diagnostics</button>
+        <button onClick={onDismissReport}>Dismiss</button>
+      </aside>}
       {showPathDetail && (
         <div
           className={`px-5 py-2 border-b text-[12px] flex items-center justify-between gap-3 shrink-0 ${

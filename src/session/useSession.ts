@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { useMemberReports } from "./useMemberReports.ts";
 import { useHandover } from "./useHandover.ts";
 import { listen } from "@tauri-apps/api/event";
 import type {
@@ -33,6 +34,7 @@ const IDLE_ROOM_STATE: RoomStateSnapshot = {
 };
 
 export function useSession() {
+  const { reports, reportUnavailable, sendMemberReport, updateReportRoom } = useMemberReports();
   const [adapters, setAdapters] = useState<NetworkAdapterInfo[]>([]);
   const [roomState, setRoomState] = useState<RoomStateSnapshot>(IDLE_ROOM_STATE);
   const [recentRooms, setRecentRooms] = useState<RecentRoom[]>([]);
@@ -94,6 +96,7 @@ export function useSession() {
 
     const unlistenStatePromise = listen<RoomStateSnapshot>("room://state", (event) => {
       const next = event.payload;
+      updateReportRoom(next);
       if (prevActiveRef.current && !next.active && !intentionalStopRef.current) {
         setUnexpectedDisconnect(true);
       }
@@ -116,7 +119,7 @@ export function useSession() {
     });
     const unlistenNetAlertPromise = listen<NetworkAlertEvent>("room://network-alert", (event) => {
       setNetworkAlert(event.payload);
-      if (event.payload.kind === "auth_err") {
+      if (event.payload.kind === "auth_err" || event.payload.kind === "fingerprint_mismatch") {
         setError(event.payload.message);
       }
     });
@@ -127,7 +130,7 @@ export function useSession() {
       void unlistenNetStatusPromise.then((u) => u());
       void unlistenNetAlertPromise.then((u) => u());
     };
-  }, [refreshAdapters, refreshRecentRooms]);
+  }, [refreshAdapters, refreshRecentRooms, updateReportRoom]);
 
   const startHost = useCallback(
     async (
@@ -157,6 +160,8 @@ export function useSession() {
           strictSubnetOnly,
         });
         setRoomState(snap);
+        updateReportRoom(snap);
+        void refreshRecentRooms();
         return snap;
       } catch (err) {
         const msg = String(err);
@@ -167,7 +172,7 @@ export function useSession() {
         setBusy(false);
       }
     },
-    [appendLog],
+    [appendLog, refreshRecentRooms, updateReportRoom],
   );
 
   const joinRoom = useCallback(
@@ -183,6 +188,7 @@ export function useSession() {
           nickname,
           password: password || null,
         });
+        updateReportRoom(snap);
         setRoomState((prev) =>
           prev.active && prev.host_instance_id === snap.host_instance_id && prev.channel_id === snap.channel_id &&
           (prev.signaling_reconnecting || prev.generation > snap.generation)
@@ -200,7 +206,7 @@ export function useSession() {
         setBusy(false);
       }
     },
-    [appendLog, refreshRecentRooms],
+    [appendLog, refreshRecentRooms, updateReportRoom],
   );
 
   const setMaxMembers = useCallback(
@@ -248,6 +254,7 @@ export function useSession() {
       await invoke("cmd_stop_room");
       prevActiveRef.current = false;
       setRoomState(IDLE_ROOM_STATE);
+      updateReportRoom(IDLE_ROOM_STATE);
     } catch (err) {
       const msg = String(err);
       setError(msg);
@@ -257,10 +264,14 @@ export function useSession() {
     }
   }, [appendLog]);
 
-  const handover = useHandover(roomState, joinRoom, stopRoom);
+  const handover = useHandover(roomState, joinRoom, stopRoom, refreshRecentRooms);
 
   return {
-    ...handover,
+    ...handover, reports, reportUnavailable, sendMemberReport,
+    removeRecentRoom: async (channelId: string) => {
+      try { setRecentRooms(await invoke<RecentRoom[]>("cmd_remove_recent_room", { channelId })); }
+      catch (err) { setError(String(err)); }
+    },
     adapters,
     roomState,
     recentRooms,

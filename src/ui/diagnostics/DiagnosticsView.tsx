@@ -1,6 +1,8 @@
+import { metricSummary } from "../../session/memberReport";
 import { useMemo, useState } from "react";
 import type {
   LogEvent,
+  MemberReportEvent,
   RoomStateSnapshot,
   VoiceStatsSnapshot,
 } from "../../session/types";
@@ -8,9 +10,11 @@ import type { MonitorSummary } from "../../voice/useCallMonitor";
 import type { IceRestartFeedback } from "../../voice/webrtc";
 import { IconCheck, IconDownload, IconRefresh } from "../Icons";
 
-type InspectorTab = "logs" | "anomalies" | "candidates";
+type InspectorTab = "logs" | "anomalies" | "candidates" | "reports";
 
 interface DiagnosticsViewProps {
+  reports: MemberReportEvent[];
+  openReports: boolean;
   shortcutToggleCount: number;
   roomState: RoomStateSnapshot;
   stats: VoiceStatsSnapshot;
@@ -54,6 +58,7 @@ function CopyButton({ value, label }: { value: string; label: string }) {
 }
 
 export function DiagnosticsView({
+  reports, openReports,
   shortcutToggleCount,
   roomState,
   stats,
@@ -71,7 +76,7 @@ export function DiagnosticsView({
   iceRestartState,
   onRestartIce,
 }: DiagnosticsViewProps) {
-  const [tab, setTab] = useState<InspectorTab>("logs");
+  const [tab, setTab] = useState<InspectorTab>(openReports ? "reports" : "logs");
   const [levelFilter, setLevelFilter] = useState<"all" | "warn" | "error">("all");
   const [exported, setExported] = useState(false);
 
@@ -358,6 +363,7 @@ export function DiagnosticsView({
           <div className="px-4 py-2.5 border-b border-border-subtle flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1">
               {[
+                { id: "reports" as const, label: `Reports (${reports.length})` },
                 { id: "logs" as const, label: `Live Logs (${logs.length})` },
                 {
                   id: "anomalies" as const,
@@ -470,6 +476,14 @@ export function DiagnosticsView({
                 ))
               ))}
 
+            {tab === "reports" && <div className="divide-y divide-border-subtle text-xs">
+              {reports.length === 0 && <p className="p-3 text-fg-muted">No member reports this session.</p>}
+              {reports.map(report => <article key={report.id} className="p-3 space-y-1">
+                <strong>{report.from_nickname}</strong> · <time>{new Date(report.ts).toLocaleTimeString()}</time>
+                {report.note && <p className="break-words">{report.note}</p>}
+                <p className="text-fg-secondary">{metricSummary(report.metrics)}</p>
+              </article>)}
+            </div>}
             {tab === "candidates" && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div className="space-y-1">

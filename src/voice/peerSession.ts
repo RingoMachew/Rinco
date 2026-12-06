@@ -474,6 +474,8 @@ export class PeerSession {
     let bytesReceived = 0;
     let packetsSent = 0;
     let packetsLost = 0;
+    let packetsReceived: number | null = null;
+    let jitterMs: number | null = null;
     let jitterBufferDelaySec = 0;
     let jitterBufferEmittedCount = 0;
 
@@ -492,6 +494,8 @@ export class PeerSession {
         packetsSent += Number(raw.packetsSent ?? 0);
       } else if (stat.type === "inbound-rtp" && raw.kind === "audio") {
         bytesReceived += Number(raw.bytesReceived ?? 0);
+        if (typeof raw.packetsReceived === "number") packetsReceived = (packetsReceived ?? 0) + raw.packetsReceived;
+        if (typeof raw.jitter === "number") jitterMs = Math.max(jitterMs ?? 0, raw.jitter * 1000);
         packetsLost += Number(raw.packetsLost ?? 0);
         if (typeof raw.jitterBufferDelay === "number") {
           jitterBufferDelaySec += raw.jitterBufferDelay;
@@ -544,6 +548,8 @@ export class PeerSession {
       iceConnectionState: this.pc.iceConnectionState,
       rttMs: selectedCandidatePair?.currentRoundTripTimeMs ?? null,
       jitterBufferDelayMs,
+      jitterMs,
+      packetsReceived,
       bytesSent,
       bytesReceived,
       packetsSent,

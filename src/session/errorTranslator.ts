@@ -63,11 +63,11 @@ export function toFriendlyError(raw: string): FriendlyError {
     };
   }
 
-  if (raw.includes("指纹") || lower.includes("fingerprint")) {
+  if (raw.includes("指纹固定校验失败") || /fingerprint.*(?:changed|mismatch)|mismatch.*fingerprint/.test(lower)) {
     return {
       title: "安全证书指纹不匹配，已拒绝连接",
       detail: "对方提供的证书指纹与邀请码中的记录不一致，可能是邀请码已过期或被篡改。",
-      suggestion: "请向房主重新索取最新的 lv2: / lv1: 邀请码后再试。",
+      suggestion: "Host certificate fingerprint changed — please ask the host for a fresh invite code",
       raw,
     };
   }

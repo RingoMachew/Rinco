@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -139,6 +139,8 @@ pub struct RecentRoom {
     pub port: u16,
     pub mode: ChannelMode,
     pub last_used_at: String,
+    #[serde(default)]
+    pub trusted_fingerprints: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -153,22 +155,43 @@ pub trait StorageBackend: Send + Sync {
     fn save_settings(&self, settings: &AppSettings) -> Result<(), String>;
     fn load_recent_rooms(&self) -> Result<Vec<RecentRoom>, String>;
     fn record_recent_room(&self, room: RecentRoom) -> Result<Vec<RecentRoom>, String>;
+    fn remove_recent_room(&self, channel_id: &str) -> Result<Vec<RecentRoom>, String>;
 }
 
 pub struct JsonFileStorage {
     base_dir: PathBuf,
     path: PathBuf,
-    lock: Mutex<()>,
+    lock: Mutex<bool>,
+    writer_available: Condvar,
+}
+
+// Reserve one complete read-modify-rename transaction; the mutex itself is
+// released before any filesystem operation. Readers see either atomic snapshot.
+struct WritePermit<'a>(&'a JsonFileStorage);
+impl Drop for WritePermit<'_> {
+    fn drop(&mut self) {
+        *self.0.lock.lock().unwrap() = false;
+        self.0.writer_available.notify_one();
+    }
 }
 
 impl JsonFileStorage {
+    fn reserve_writer(&self) -> Result<WritePermit<'_>, String> {
+        let busy = self.lock.lock().map_err(|_| "Storage lock unavailable")?;
+        let mut busy = self.writer_available.wait_while(busy, |busy| *busy)
+            .map_err(|_| "Storage lock unavailable")?;
+        *busy = true;
+        Ok(WritePermit(self))
+    }
+
     pub fn new(base_dir: &Path) -> Result<Self, String> {
         fs::create_dir_all(base_dir)
             .map_err(|e| format!("创建存储目录失败 ({}): {}", base_dir.display(), e))?;
         Ok(Self {
             base_dir: base_dir.to_path_buf(),
             path: base_dir.join("stage0_state.json"),
-            lock: Mutex::new(()),
+            lock: Mutex::new(false),
+            writer_available: Condvar::new(),
         })
     }
 
@@ -177,7 +200,7 @@ impl JsonFileStorage {
     }
 
     pub fn append_monitor_line(&self, session_id: &str, json_line: &str) -> Result<String, String> {
-        let _guard = self.lock.lock().map_err(|_| "存储锁异常".to_string())?;
+        let _permit = self.reserve_writer()?;
         let dir = self.monitors_dir();
         fs::create_dir_all(&dir)
             .map_err(|e| format!("创建监视器日志目录失败 ({}): {}", dir.display(), e))?;
@@ -262,7 +285,7 @@ impl StorageBackend for JsonFileStorage {
     }
 
     fn save_settings(&self, settings: &AppSettings) -> Result<(), String> {
-        let _guard = self.lock.lock().map_err(|_| "存储锁异常".to_string())?;
+        let _permit = self.reserve_writer()?;
         let mut state = self.read_state_unlocked()?;
         state.settings = settings.clone().sanitized();
         self.write_state_atomic_unlocked(&state)
@@ -272,14 +295,34 @@ impl StorageBackend for JsonFileStorage {
         Ok(self.read_state_unlocked()?.recent_rooms)
     }
 
-    fn record_recent_room(&self, room: RecentRoom) -> Result<Vec<RecentRoom>, String> {
-        let _guard = self.lock.lock().map_err(|_| "存储锁异常".to_string())?;
+    fn record_recent_room(&self, mut room: RecentRoom) -> Result<Vec<RecentRoom>, String> {
+        let _permit = self.reserve_writer()?;
         let mut state = self.read_state_unlocked()?;
+        let current = crate::network::decode_invite(&room.invite_code).ok()
+            .filter(|invite| invite.channel_id == room.channel_id).map(|invite| invite.fp);
+        let previous = state.recent_rooms.iter().filter(|r| r.channel_id == room.channel_id)
+            .flat_map(|r| r.trusted_fingerprints.iter().cloned());
+        room.trusted_fingerprints.clear();
+        for fp in current.into_iter().chain(previous) {
+            let fp = fp.to_ascii_lowercase();
+            if fp.len() == 64 && fp.bytes().all(|b| b.is_ascii_hexdigit()) && !room.trusted_fingerprints.contains(&fp) {
+                room.trusted_fingerprints.push(fp);
+                if room.trusted_fingerprints.len() == 8 { break; }
+            }
+        }
         state
             .recent_rooms
             .retain(|existing| existing.channel_id != room.channel_id);
         state.recent_rooms.insert(0, room);
         state.recent_rooms.truncate(10);
+        self.write_state_atomic_unlocked(&state)?;
+        Ok(state.recent_rooms)
+    }
+
+    fn remove_recent_room(&self, channel_id: &str) -> Result<Vec<RecentRoom>, String> {
+        let _permit = self.reserve_writer()?;
+        let mut state = self.read_state_unlocked()?;
+        state.recent_rooms.retain(|room| room.channel_id != channel_id);
         self.write_state_atomic_unlocked(&state)?;
         Ok(state.recent_rooms)
     }
@@ -362,6 +405,7 @@ mod tests {
         for idx in 0..12 {
             storage
                 .record_recent_room(RecentRoom {
+                    trusted_fingerprints: Vec::new(),
                     invite_code: format!("lv1:code{}", idx),
                     channel_id: format!("ch-{}", idx),
                     host: "26.1.1.1".to_string(),
@@ -376,6 +420,33 @@ mod tests {
         assert_eq!(rooms[0].channel_id, "ch-11");
 
         let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn trusted_room_history_is_merged_bounded_and_removable() {
+        use crate::network::{encode_invite, InvitePayload};
+        let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let storage = JsonFileStorage::new(&dir).unwrap();
+        let legacy = serde_json::json!({
+            "channel_id":"ch_0123456789abcdef","host":"127.0.0.1","port":4000,
+            "mode":"persistent","invite_code":"legacy","last_used_at":"now"
+        });
+        fs::write(&storage.path, serde_json::json!({"recent_rooms":[legacy]}).to_string()).unwrap();
+        let mut room = storage.load_recent_rooms().unwrap().pop().unwrap();
+        assert!(room.trusted_fingerprints.is_empty());
+        for value in (0..10).chain([5]) {
+            let fp = format!("{value:064x}");
+            room.invite_code = encode_invite(&InvitePayload { v:2, mode:crate::storage::ChannelMode::Persistent,
+                host:room.host.clone(), port:room.port, channel_id:room.channel_id.clone(), fp }).unwrap();
+            storage.record_recent_room(room.clone()).unwrap();
+        }
+        let rooms = storage.load_recent_rooms().unwrap();
+        let expected: Vec<_> = [5,9,8,7,6,4,3,2].iter().map(|n| format!("{n:064x}")).collect();
+        assert_eq!(rooms[0].trusted_fingerprints, expected);
+        assert_eq!(storage.remove_recent_room("unrelated").unwrap().len(), 1);
+        storage.remove_recent_room(&room.channel_id).unwrap();
+        assert!(storage.load_recent_rooms().unwrap().is_empty());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
