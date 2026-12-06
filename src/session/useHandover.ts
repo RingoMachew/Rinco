@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { CertModeSetting, HandoverEvent, HandoverRequest, MigrationInvite, RoomStateSnapshot } from "./types";
@@ -14,6 +14,8 @@ export function useHandover(room: RoomStateSnapshot,
   const [working, setWorking] = useState(false);
   const [leftAfterTransfer, setLeft] = useState(0);
   const activeId = useRef("");
+  const roomEpoch = useRef(0);
+  const promotion = useRef<HandoverRequest | null>(null);
   const joining = useRef(false);
   const lastMigration = useRef("");
   const currentRoom = useRef(room);
@@ -66,7 +68,8 @@ export function useHandover(room: RoomStateSnapshot,
         }
         return;
       }
-      if (activeId.current && activeId.current !== event.handover_id) return;
+      if (activeId.current !== event.handover_id) return;
+      activeId.current = "";
       setIncoming(null);
       setPending(null);
       setMessage(event.status === "timeout" ? "Transfer request timed out." :
@@ -77,32 +80,55 @@ export function useHandover(room: RoomStateSnapshot,
 
   useEffect(() => {
     if (!incomingRequest) return;
-    const timer = setTimeout(() => { setIncoming(null); setMessage("Transfer request timed out."); }, 15000);
+    const timer = setTimeout(() => {
+      if (activeId.current !== incomingRequest.handover_id) return;
+      activeId.current = "";
+      setIncoming(null);
+      setMessage("Transfer request timed out.");
+    }, 15000);
     return () => clearTimeout(timer);
   }, [incomingRequest]);
-  useEffect(() => {
+  useLayoutEffect(() => {
+    roomEpoch.current++;
+    activeId.current = "";
+    const becameHost = room.active && room.role === "host" && promotion.current?.channel_id === room.channel_id;
+    promotion.current = null;
+    if (becameHost) setMessage("You are now the host.");
+    else setMessage(previous => !room.active && previous === "Host transferred. You left the room." ? previous : "");
     setIncoming(null);
     setPending(null);
-  }, [room.host_instance_id, room.active]);
+  }, [room.host_instance_id, room.channel_id, room.active, room.role]);
 
   async function requestHandover(targetPeerId: string, stayAsPeer: boolean) {
+    const epoch = roomEpoch.current;
     activeId.current = "";
     setPending(targetPeerId);
     setMessage("");
-    try { activeId.current = await invoke<string>("cmd_request_handover", { targetPeerId, stayAsPeer }); }
-    catch (err) { setPending(null); setMessage(String(err)); }
+    try {
+      const id = await invoke<string>("cmd_request_handover", { targetPeerId, stayAsPeer });
+      if (roomEpoch.current === epoch) activeId.current = id;
+    } catch (err) {
+      if (roomEpoch.current === epoch) { setPending(null); setMessage(String(err)); }
+    }
   }
 
   async function acceptHandover(options: Promotion) {
     if (!incomingRequest) return;
     const req = incomingRequest;
+    const epoch = roomEpoch.current;
+    promotion.current = req;
     setIncoming(null);
     setWorking(true);
     try {
       await invoke("cmd_accept_handover", { ...options, password: options.password || null,
         handoverId: req.handover_id, channelMode: req.mode, channelId: req.channel_id, maxMembers: req.max_members });
       void refreshRecentRooms();
-    } catch (err) { setMessage(String(err)); }
+    } catch (err) {
+      if (roomEpoch.current === epoch) {
+        promotion.current = null;
+        setMessage(String(err));
+      }
+    }
     finally { setWorking(false); }
   }
 

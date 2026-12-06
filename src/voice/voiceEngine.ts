@@ -514,7 +514,9 @@ export class VoiceEngine {
       return;
     }
     for (const session of unhealthy) {
-      this.rebuilds.delete(session.remotePeerId);
+      const budget = this.rebuilds.get(session.remotePeerId);
+      if (forceRebuild) this.rebuilds.delete(session.remotePeerId);
+      else if (budget) budget.attempts = 0;
       this.rebuildPeer(session.remotePeerId);
     }
   }

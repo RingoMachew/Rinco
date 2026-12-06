@@ -26,11 +26,23 @@ impl ReportSecret {
     }
 }
 
+fn contains_report_path(note: &str) -> bool {
+    if note.contains('\\') { return true; }
+    note.split(|c: char| !c.is_alphanumeric() && !matches!(c, '/' | ':' | '.' | '-' | '_' | '~'))
+        .any(|token| {
+            let Some((left, right)) = token.trim_end_matches('.').split_once('/') else { return false };
+            let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+            // Absolute paths have an empty left side. Relative paths can also
+            // appear in prose; two numeric components are an ordinary fraction.
+            !(digits(left) && digits(right))
+        })
+}
+
 pub(super) fn clean_note(raw: &str, secret: Option<&ReportSecret>) -> Result<String, String> {
     let clean: String = raw.chars().filter(|c| !c.is_control()).collect();
     let text: String = clean.trim().chars().take(160).collect();
     let lower = clean.to_lowercase();
-    if clean.contains(['/', '\\']) || lower.contains("password") || lower.contains("passwd") ||
+    if contains_report_path(&clean) || lower.contains("password") || lower.contains("passwd") ||
         lower.contains("pwd") || lower.contains("candidate:") || lower.contains("file:") ||
         lower.split(|c: char| !c.is_ascii_alphanumeric() && c != '=' && c != ':')
             .any(|word| matches!(word.as_bytes(), [drive, b':', _, ..] | [drive, b'=', ..] if drive.is_ascii_alphabetic())) ||
@@ -137,6 +149,9 @@ mod tests {
             "pwd=anything",
             "/home/device/log",
             r"C:\\audio\\log",
+            "C:/audio/log",
+            r"\\server\share",
+            "file:log.txt",
             "v=0\r\nm=audio 9 RTP/AVP",
             "candidate:123",
             "a=ice-ufrag:private",
@@ -151,6 +166,9 @@ mod tests {
             clean_note("Audio: choppy", secret.as_ref()).unwrap(),
             "Audio: choppy"
         );
+        for note in ["Audio drops 1/2 the time", "Audio is 50/50."] {
+            assert_eq!(clean_note(note, secret.as_ref()).unwrap(), note);
+        }
     }
 
     #[tokio::test]

@@ -15,7 +15,8 @@ interface Props {
 }
 
 export function HandoverModal({ peers, request, migration, status, busy, onRequest, onAccept, onJoin, onCancel }: Props) {
-  const [selected, setSelected] = useState(peers[0]?.peer_id ?? "");
+  const [preferred, setSelected] = useState(peers[0]?.peer_id ?? "");
+  const selected = peers.some(p => p.peer_id === preferred) ? preferred : peers[0]?.peer_id ?? "";
   const [stay, setStay] = useState(true);
   const [port, setPort] = useState("0");
   const [password, setPassword] = useState("");
@@ -58,7 +59,7 @@ export function HandoverModal({ peers, request, migration, status, busy, onReque
       {migration && status && <p role="status">{status}</p>}
       <div className="flex justify-end gap-3">
         <button type="button" disabled={busy} onClick={onCancel}>{request ? "Decline" : "Cancel"}</button>
-        <button disabled={busy || (!request && !migration && !peers.some(p => p.peer_id === selected))}
+        <button disabled={busy || (!request && !migration && !selected)}
           className="rounded-lg bg-accent px-3 py-2 text-white disabled:opacity-50">
           {migration ? (status ? "Retry Migration" : "Join Room") : request ? "Accept & Become Host" : "Send Transfer Request"}
         </button>

@@ -1,7 +1,7 @@
 import type { MemberReportEvent, MemberReportMetrics } from "../../session/types";
 import { reportMetrics, metricSummary } from "../../session/memberReport";
 import { ReportIssueModal } from "../modals/ReportIssueModal";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type {
   NetworkAdapterInfo,
   NetworkStatusEvent,
@@ -107,6 +107,9 @@ export function VoiceRoomView({
   onOpenDiagnostics,
 }: VoiceRoomViewProps) {
   const [reportOpen, setReportOpen] = useState(false);
+  useEffect(() => { setReportOpen(false); }, [
+    roomState.host_instance_id, roomState.channel_id, roomState.local_peer_id, roomState.active,
+  ]);
   const [copied, setCopied] = useState(false);
   const [showChatPanel, setShowChatPanel] = useState(
     roomState.mode === "persistent",

@@ -4,7 +4,7 @@
 > **维护规则（必读）**：**后续每一次会话启动前都应先阅读本文件**；每完成一个补丁、工作包、真机验收或新增需求决策后，必须同步更新本文件中的状态、验收证据与变更日志。
 
 **最后更新日期**：2026-12-06  
-**当前阶段**：阶段 2 — 房主交接、桌面体验与反馈闭环（**全部开发包 WP-2A.1 / 2A.2 / 2B / 2C 验收通过** → 推送 WP-2C 后可做阶段 2 封板文档更新，随后进入阶段 3 压测与阶段 4 `v1.0.0` 交付）
+**当前阶段**：阶段 2 — 已封板（`v0.3.0-stage2`：WP-2A.1 / 2A.2 / 2B / 2C / 2D 全部验收通过，89 项自动化测试全绿，产出 `Rinco_0.3.0_x64-setup.exe`）→ 准备进入阶段 3 多人容量与性能压测
 
 ---
 
@@ -205,4 +205,5 @@
 | **2026-12-06** | 完成 **WP-2A.2（主动房主交接 Guided Host Handover）验收通过**：新增 `room/handover.rs`、`room/handover_tests.rs`、`useHandover.ts`、`HandoverModal.tsx`，实现 `handover_req` / `handover_ready` / `handover_reject` / `handover_invite` + 防脑裂激活回执；复用原 `channel_id` 并轮换 `host_instance_id` 与 TLS 指纹，无密码自动迁移、有密码弹窗输入并支持 `Retry Migration`，拒绝/15s 超时/绑定失败零中断保留原房间；`npm test` 27/27、`npm run build`、`cargo test --offline` 38/38（共 65 项）全绿。 |
 | **2026-12-06** | 完成 **WP-2B（系统托盘、关闭最小化到托盘与 Windows 锁屏/休眠自动静音）验收通过**：新增 `desktop/tray.rs` 与 `desktop/power.rs`（严格 `cfg(desktop)` / `cfg(windows)` 隔离），实现托盘菜单与入房/静音文案同步、`CloseRequested` 零盘 I/O 原子决策、Win32 `WTS_SESSION_LOCK` + `PBT_APMSUSPEND` 自动单向静音保护及 `AppSettings` 向下兼容扩展；`npm test` 31/31、`npm run build`、`cargo test --offline` 41/41（共 72 项）全绿。 |
 | **2026-12-06** | 完成 **WP-2C（持久化设备证书信任一键重连 + 成员一键质量反馈 `member_report`）验收通过（阶段 2 全部开发包圆满收官）**：`storage/mod.rs` 引入无持锁写令牌 `WritePermit`、`trusted_fingerprints`（上限 8）与 `remove_recent_room`；新增 `room/report.rs`、`memberReport.ts`、`useMemberReports.ts`、`ReportIssueModal.tsx`，实现权威身份覆写、隐私与指标清洗及 15s 单成员冷却；`npm test` 33/33、`npm run build`、`cargo test --offline` 44/44（共 77 项）全绿。 |
+| **2026-12-06** | 完成阶段 2 增量实证审计（0 P0 / 0 P1，仅 6 项 P2 边界问题）与 **WP-2D 封板修复验收通过**：修复空指纹显示 `Trusted`、自动恢复冷却尊重 8s 窗口、跨房清除旧交接状态与报告弹窗、候选人离房重选及分数备注误判；12 个阶段 2 审计用例全部收编进默认回归门禁；更新 `docs/DECISIONS.md` 第 6 节 `v0.3.0-stage2` 契约增量快照、`docs/PROGRESS.md`、`docs/TESTING.md` 并产出 `Rinco_0.3.0_x64-setup.exe`（3.72 MiB）；`npm test` 42/42、`npm run build`、`cargo test --offline` 47/47（共 **89 项**）全绿。 |
 | **2026-12-05** | 纳入长期规划：在 V1.0 封板后的演进路线中新增「模式 A：WebRTC 原生穿透（轻量公网信令中继 + 可配置 STUN/TURN）」，与模式 0 并存并为 V1.5 移动端提供跨外网基础。 |

@@ -38,7 +38,9 @@ export function useMemberReports() {
     if (!session.peer) throw new Error("Only room members can send reports.");
     if (session.busy || Date.now() < session.until) throw new Error("Please wait 15 seconds between reports.");
     const clean = Array.from(note.replace(/\p{Cc}/gu, "").trim()).slice(0, 160).join("");
-    if (/[\\/]|password|passwd|pwd|candidate:|file:|(?:^|\s)[a-z]=/i.test(clean)) {
+    const pathTokens = clean.match(/[\p{L}\p{N}/:._~-]+/gu) ?? [];
+    const hasPath = pathTokens.some(token => token.includes("/") && !/^\d+\/\d+\.*$/.test(token));
+    if (hasPath || /\\|password|passwd|pwd|candidate:|file:|(?:^|\s)[a-z]=/i.test(clean)) {
       throw new Error("Remove credentials, session descriptions and file paths from the note.");
     }
     session.until = 0;

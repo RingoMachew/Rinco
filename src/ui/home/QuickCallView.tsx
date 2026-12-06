@@ -292,7 +292,7 @@ export function QuickCallView({
                       <span className="text-[11px] text-fg-muted tabular-nums">
                         {formatRelativeTime(room.last_used_at)}
                       </span>
-                      {!!room.trusted_fingerprints?.length && <span className="inline-flex items-center gap-1 text-[11px] text-online-text"><IconShield size={12}/>Trusted</span>}
+                      {room.trusted_fingerprints?.some(fp => /^[0-9a-f]{64}$/i.test(fp)) && <span className="inline-flex items-center gap-1 text-[11px] text-online-text"><IconShield size={12}/>Trusted</span>}
                       <button type="button" disabled={busy} onClick={() => setInviteInput(room.invite_code)}
                         className="rounded-md px-2 py-1 text-[11px] text-fg-secondary hover:bg-highest">Fill</button>
                       <button

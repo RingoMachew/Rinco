@@ -143,6 +143,20 @@ pub struct RecentRoom {
     pub trusted_fingerprints: Vec<String>,
 }
 
+fn normalized_fingerprints(entries: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut trusted = Vec::new();
+    for fp in entries {
+        if fp.len() == 64 && fp.bytes().all(|b| b.is_ascii_hexdigit()) {
+            let fp = fp.to_ascii_lowercase();
+            if !trusted.contains(&fp) {
+                trusted.push(fp);
+                if trusted.len() == 8 { break; }
+            }
+        }
+    }
+    trusted
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 struct PersistedState {
@@ -236,8 +250,13 @@ impl JsonFileStorage {
         if raw.trim().is_empty() {
             return Ok(PersistedState::default());
         }
-        serde_json::from_str::<PersistedState>(&raw)
-            .map_err(|e| format!("解析配置文件失败 ({}): {}", self.path.display(), e))
+        let mut state = serde_json::from_str::<PersistedState>(&raw)
+            .map_err(|e| format!("解析配置文件失败 ({}): {}", self.path.display(), e))?;
+        for room in &mut state.recent_rooms {
+            let entries = core::mem::take(&mut room.trusted_fingerprints);
+            room.trusted_fingerprints = normalized_fingerprints(entries);
+        }
+        Ok(state)
     }
 
     fn write_state_atomic_unlocked(&self, state: &PersistedState) -> Result<(), String> {
@@ -302,14 +321,7 @@ impl StorageBackend for JsonFileStorage {
             .filter(|invite| invite.channel_id == room.channel_id).map(|invite| invite.fp);
         let previous = state.recent_rooms.iter().filter(|r| r.channel_id == room.channel_id)
             .flat_map(|r| r.trusted_fingerprints.iter().cloned());
-        room.trusted_fingerprints.clear();
-        for fp in current.into_iter().chain(previous) {
-            let fp = fp.to_ascii_lowercase();
-            if fp.len() == 64 && fp.bytes().all(|b| b.is_ascii_hexdigit()) && !room.trusted_fingerprints.contains(&fp) {
-                room.trusted_fingerprints.push(fp);
-                if room.trusted_fingerprints.len() == 8 { break; }
-            }
-        }
+        room.trusted_fingerprints = normalized_fingerprints(current.into_iter().chain(previous));
         state
             .recent_rooms
             .retain(|existing| existing.channel_id != room.channel_id);

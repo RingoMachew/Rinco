@@ -121,3 +121,40 @@
   - `"verified_radmin"`（命中本机 Radmin 网卡或同子网，详情含 `${localAddress} -> ${remoteAddress}`）
   - `"unverified"`（已建连但为 mDNS `.local`/`?` 隐藏或未命中 Radmin 网卡，详情含实际候选地址对）
   - `"network_changed"`（`networkStatus.ok === false`）
+
+## 6. `v0.3.0-stage2` 契约增量快照
+
+### 6.1 能力、会话与存储
+
+- `SignalEnvelope.v = 1`。`CAPABILITIES = ["voice_mesh_v1", "host_handover_v1"]`。房主只能向声明交接能力的在线成员发起交接。
+- `RoomStateSnapshot.signaling_reconnecting` 是默认值为 `false` 的布尔字段。信令暂断时成员维持活动房间和现有媒体连接，按 2、4、8、15 秒退避。重连仍使用所选邀请码的完整 TLS 1.3 SHA-256 固定指纹，握手成功后接受新成员身份并重发昵称和语音状态。
+- `AppSettings.minimize_to_tray_on_close` 和 `auto_mute_on_lock` 均默认为 `true`。前者控制主窗口关闭行为，后者控制锁屏或休眠时的单向静音。
+- `RecentRoom.trusted_fingerprints` 为字符串数组，旧记录默认 `[]`。成功入房或建房时按频道合并，最近使用的指纹优先。读取时仅保留 64 位 ASCII 十六进制指纹，转小写、去重，最多 8 个。`Trusted` 表示存在有效历史记录。
+
+### 6.2 已认证 WSS 消息
+
+| 消息 | 方向 | 载荷与处理 |
+| --- | --- | --- |
+| `handover_req` | 原房主 → 候选成员 | `handover_id, activation_receipt, from_peer_id, from_nickname, channel_id, mode, max_members, password_protected`。请求期限 15 秒，旧载荷缺少 `activation_receipt` 时按 `false` 处理。 |
+| `handover_ready` | 候选成员 → 原房主 | `handover_id, invite_code, activation_receipt, new_host_instance_id, password_required`。新邀请码须匹配频道和模式，使用新证书和新实例。启用回执时，以 `pong.committed_handover_id` 和 `pong.activated_handover_id` 两个 payload 字段依次确认。 |
+| `handover_reject` | 候选成员 → 原房主 | `handover_id, reason`。原房主核对当前请求和目标成员，拒绝后结束待处理交接。 |
+| `handover_invite` | 原房主 → 其余成员 | `handover_id, channel_id, new_host_instance_id, new_host_peer_id, new_host_nickname, invite_code, password_required`。需要密码时由成员重新输入。 |
+| `member_report` | 成员 → 房主 | `note, metrics`。指标为可空的 `rtt_ms, packet_loss_pct, jitter_ms` 和状态字段 `ice_state, media_path_status`。房主采用已认证身份、清洗备注（最多 160 字符）与指标，并对每位在线成员执行 15 秒冷却。 |
+
+### 6.3 Tauri IPC 与事件
+
+以下参数使用前端 `invoke` 的命名。
+
+| 命令 | 参数 | 成功结果 |
+| --- | --- | --- |
+| `cmd_retry_signaling` | 无 | 唤醒正在等待重连的成员，返回空值 |
+| `cmd_request_handover` | `targetPeerId, stayAsPeer` | 交接 ID |
+| `cmd_accept_handover` | `handoverId, bindIp, port, certMode, channelMode, channelId, maxMembers, nickname, password, strictSubnetOnly` | 完成交接后返回空值 |
+| `cmd_reject_handover` | `handoverId, reason?` | 空值 |
+| `cmd_sync_tray_state` | `muted, inRoom` | 更新托盘菜单和提示后返回空值 |
+| `cmd_remove_recent_room` | `channelId` | 删除后的最近房间列表 |
+| `cmd_send_member_report` | `note, metrics` | 成员将报告送入信令队列后返回空值 |
+
+- `room://handover` 携带 `handover_id` 和 `status`，状态包括 `incoming_request`、`migrating`、`rejected`、`timeout`、`failed`、`completed`。迁移事件还携带新邀请码、`from_host_instance_id` 和 `stay_as_peer`。
+- `room://member-report` 发往房主前端，字段为 `id, ts, host_instance_id, from_peer_id, from_nickname, note, metrics`。诊断页仅保留当前房主实例最近 100 条。
+- `desktop://force-mute` 的 `reason` 为 `session_lock` 或 `system_suspend`。解锁和恢复不会触发开麦。
