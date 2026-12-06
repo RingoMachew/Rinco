@@ -37,3 +37,6 @@ ipconfig = "0.3"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-global-shortcut = "2"
+
+[dev-dependencies]
+tauri = { version = "2", features = ["test"] }

@@ -705,3 +705,77 @@ test("evaluateMediaPath classifies idle, connecting, verified_radmin, unverified
   assert.ok(lanRes.detail.includes("未命中本机 Radmin 网卡"));
   assert.ok(lanRes.detail.includes("192.168.1.10:50000 -> 192.168.1.50:50001"));
 });
+
+async function recoveryFixture(t: import("node:test").TestContext) {
+  const { getGumCalls } = setupGlobals(0);
+  const engine = new VoiceEngine({ onStats() {}, onLog() {}, sendSignalOverride: async () => {} });
+  await engine.syncPeers("self", ["b", "c"], 1, null);
+  t.after(() => engine.dispose());
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const [b, c] = FakePeerConnection.instances;
+  c.iceConnectionState = "connected";
+  c.oniceconnectionstatechange?.();
+  b.iceConnectionState = "disconnected";
+  b.oniceconnectionstatechange?.();
+  const advance = async (ms: number) => {
+    t.mock.timers.tick(ms);
+    await new Promise<void>(resolve => setImmediate(resolve));
+  };
+  return { engine, b, c, advance, getGumCalls };
+}
+
+test("disconnected ICE restarts after four seconds and cancels recovery on connection", async t => {
+  const { b, advance } = await recoveryFixture(t);
+  await advance(3999);
+  assert.equal(b.createOfferOptions.length, 0);
+  await advance(1);
+  assert.deepEqual(b.createOfferOptions, [{ iceRestart: true }]);
+  b.iceConnectionState = "completed";
+  b.oniceconnectionstatechange?.();
+  await advance(20000);
+  assert.equal(FakePeerConnection.instances.length, 2);
+});
+
+test("exhausted ICE recovery rebuilds only the unhealthy peer with the existing microphone", async t => {
+  const { b, c, advance, getGumCalls } = await recoveryFixture(t);
+  await advance(4000);
+  await b.setRemoteDescription({ type: "answer" });
+  await advance(4000);
+  assert.equal(b.createOfferOptions.length, 2);
+  await advance(4000);
+  assert.equal(b.connectionState, "closed");
+  assert.equal(FakePeerConnection.instances.length, 3);
+  assert.equal(c.iceConnectionState, "connected");
+  assert.notEqual(c.connectionState, "closed");
+  assert.equal(c.createOfferOptions.length, 0);
+  assert.equal(getGumCalls(), 1);
+});
+
+test("manual recovery restores an exhausted peer rebuild budget", async t => {
+  const { engine, c, advance } = await recoveryFixture(t);
+  for (let i = 0; i < 30; i++) await advance(4000);
+  assert.equal(FakePeerConnection.instances.length, 5);
+  const exhausted = FakePeerConnection.instances[4];
+  await engine.recoverUnhealthyPeers(true);
+  assert.equal(exhausted.connectionState, "closed");
+  assert.equal(FakePeerConnection.instances.length, 6);
+  assert.notEqual(c.connectionState, "closed");
+});
+
+test("signaling outage keeps sessions and a new local identity consumes its early offer", async t => {
+  const { engine, b, c, advance } = await recoveryFixture(t);
+  engine.setSignalingReconnecting(true);
+  await advance(20000);
+  assert.equal(b.createOfferOptions.length, 0);
+  assert.equal(FakePeerConnection.instances.length, 2);
+  assert.notEqual(c.connectionState, "closed");
+  await engine.handleSignal({ from: "b", to: "new-self", kind: "offer", generation: 1,
+    data: { type: "offer", sdp: "fresh" } });
+  assert.equal(b.remoteDescription, null);
+  engine.setSignalingReconnecting(false);
+  await engine.syncPeers("new-self", ["b", "c"], 0, null);
+  assert.equal(FakePeerConnection.instances.length, 4);
+  assert.equal(FakePeerConnection.instances[2].remoteDescription?.sdp, "fresh");
+  assert.equal(b.connectionState, "closed");
+  assert.equal(c.connectionState, "closed");
+});

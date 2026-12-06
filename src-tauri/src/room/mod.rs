@@ -42,6 +42,12 @@ impl RoomManager {
         session
     }
 
+    pub async fn retry_signaling(&self) {
+        if let ActiveSession::Peer(peer) = self.active_session().await {
+            peer.trigger_reconnect();
+        }
+    }
+
     pub async fn stop_session(&self, app: &AppHandle) -> Result<(), String> {
         let mut guard = self.session.lock().await;
         let previous = std::mem::replace(&mut *guard, ActiveSession::Idle);
@@ -62,6 +68,7 @@ impl RoomManager {
             app,
             &RoomStateSnapshot {
                 active: false,
+                signaling_reconnecting: false,
                 role: "idle".to_string(),
                 channel_id: String::new(),
                 host_instance_id: String::new(),
@@ -218,7 +225,7 @@ impl RoomManager {
                 "rtc_signal",
                 json!({
                     "kind": kind,
-                    "from": peer.local_peer_id,
+                    "from": peer.local_peer_id(),
                     "to": to,
                     "generation": generation,
                     "data": data,

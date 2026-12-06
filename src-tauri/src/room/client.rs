@@ -4,43 +4,73 @@ use super::protocol::{
     RoomStateSnapshot, SignalEnvelope, ADAPTER_CHECK_INTERVAL, CAPABILITIES, HANDSHAKE_TIMEOUT,
     HEARTBEAT_INTERVAL, HEARTBEAT_TIMEOUT,
 };
-use crate::network::{decode_invite, list_ipv4_adapters};
+use crate::network::{decode_invite, list_ipv4_adapters, InvitePayload};
 use crate::security::build_tls_client_config;
 use chrono::Utc;
 use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use rustls::pki_types::ServerName;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex as StdMutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tauri::AppHandle;
 use tokio::net::TcpStream;
-use tokio::sync::{mpsc, watch, Mutex, RwLock};
+use tokio::sync::{mpsc, watch, Mutex, Notify, RwLock};
 use tokio::task::JoinHandle;
 use tokio_rustls::TlsConnector;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 use uuid::Uuid;
 
 pub struct PeerRuntime {
-    pub local_peer_id: String,
+    local_peer_id: StdMutex<String>,
     pub state: RwLock<RoomStateSnapshot>,
-    pub tx: mpsc::UnboundedSender<SignalEnvelope>,
-    pub last_host_seen: Arc<StdMutex<Instant>>,
-    pub shutdown_tx: watch::Sender<bool>,
-    pub tasks: Mutex<Vec<JoinHandle<()>>>,
+    outbound: StdMutex<Outbound>,
+    retry: Notify,
+    shutdown_tx: watch::Sender<bool>,
+    tasks: Mutex<Vec<JoinHandle<()>>>,
+}
+
+struct Outbound {
+    tx: Option<mpsc::UnboundedSender<SignalEnvelope>>,
+    nickname: String,
+    voice_state: Option<SignalEnvelope>,
 }
 
 impl PeerRuntime {
+    pub fn local_peer_id(&self) -> String {
+        self.local_peer_id.lock().unwrap().clone()
+    }
+
+    pub fn trigger_reconnect(&self) {
+        if self.outbound.lock().unwrap().tx.is_none() {
+            self.retry.notify_one();
+        }
+    }
+
     pub fn send_envelope(&self, env: SignalEnvelope) -> Result<(), String> {
-        self.tx
-            .send(env)
-            .map_err(|_| "WSS 信令发送通道已关闭".to_string())
+        let mut out = self.outbound.lock().unwrap();
+        match env.msg_type.as_str() {
+            "profile_update" => {
+                if let Some(nick) = env.payload["nickname"].as_str() {
+                    out.nickname = nick.to_owned();
+                }
+            }
+            "voice_state" => out.voice_state = Some(env.clone()),
+            _ => {}
+        }
+        match &out.tx {
+            Some(tx) => tx.send(env).map_err(|_| "Signaling disconnected".into()),
+            None => Err("Signaling reconnecting".into()),
+        }
     }
 
     pub async fn shutdown(&self) {
-        let _ = self.shutdown_tx.send(true);
-        let mut tasks = self.tasks.lock().await;
-        for handle in tasks.drain(..) {
+        self.shutdown_tx.send_replace(true);
+        let tasks = std::mem::take(&mut *self.tasks.lock().await);
+        for handle in &tasks {
             handle.abort();
+        }
+        for handle in tasks {
+            let _ = handle.await;
         }
     }
 }
@@ -157,24 +187,22 @@ where
     }
 }
 
-pub async fn join_room_runtime(
-    app: AppHandle,
-    invite_code: String,
-    nickname: String,
-    password: Option<String>,
-) -> Result<(Arc<PeerRuntime>, RoomStateSnapshot), String> {
-    let invite = decode_invite(&invite_code)?;
+type Socket = tokio_tungstenite::WebSocketStream<tokio_rustls::client::TlsStream<TcpStream>>;
+
+async fn connect(
+    invite: &InvitePayload,
+    nickname: &str,
+    password: Option<&str>,
+) -> Result<(Socket, HandshakeSuccess), String> {
     let client_cfg = build_tls_client_config(&invite.fp)?;
     let connector = TlsConnector::from(client_cfg);
 
     let remote_addr_str = format!("{}:{}", invite.host, invite.port);
-    let tcp_stream = tokio::time::timeout(
-        Duration::from_secs(8),
-        TcpStream::connect(&remote_addr_str),
-    )
-    .await
-    .map_err(|_| format!("连接房主超时 ({})", remote_addr_str))?
-    .map_err(|e| format!("TCP 连接房主失败 ({}): {}", remote_addr_str, e))?;
+    let tcp_stream =
+        tokio::time::timeout(Duration::from_secs(8), TcpStream::connect(&remote_addr_str))
+            .await
+            .map_err(|_| format!("连接房主超时 ({})", remote_addr_str))?
+            .map_err(|e| format!("TCP 连接房主失败 ({}): {}", remote_addr_str, e))?;
 
     let server_name = ServerName::try_from(invite.host.clone())
         .map_err(|e| format!("无效的目标主机名/IP ({}): {}", invite.host, e))?;
@@ -182,11 +210,7 @@ pub async fn join_room_runtime(
     let tls_stream = connector
         .connect(server_name, tcp_stream)
         .await
-        .map_err(|e| {
-            let msg = format!("TLS 1.3 握手失败 (证书指纹固定校验): {}", e);
-            emit_log(&app, "error", "tls-client", &msg);
-            msg
-        })?;
+        .map_err(|e| format!("TLS 1.3 握手失败 (证书指纹固定校验): {}", e))?;
 
     let ws_url = format!("wss://{}:{}/ws", invite.host, invite.port);
     let (ws_stream, _) =
@@ -201,161 +225,67 @@ pub async fn join_room_runtime(
         &mut ws_sink,
         &mut ws_source,
         &invite.channel_id,
-        &nickname,
-        password.as_deref(),
+        nickname,
+        password,
     )
     .await?;
 
-    emit_log(
-        &app,
-        "info",
-        "wss-client",
-        format!(
-            "已通过 TLS 1.3 指纹校验并加入房间: {} (peer_id={}, fp={}...)",
-            ws_url,
-            hs.assigned_peer_id,
-            &invite.fp[..12]
-        ),
-    );
+    Ok((
+        ws_sink.reunite(ws_source).expect("matching socket halves"),
+        hs,
+    ))
+}
 
-    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<SignalEnvelope>();
+async fn connect_with_timeout(
+    invite: &InvitePayload,
+    nickname: &str,
+    password: Option<&str>,
+) -> Result<(Socket, HandshakeSuccess), String> {
+    tokio::time::timeout(Duration::from_secs(20), connect(invite, nickname, password))
+        .await
+        .map_err(|_| "Signaling handshake timed out".to_string())?
+}
+
+pub async fn join_room_runtime<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    invite_code: String,
+    nickname: String,
+    password: Option<String>,
+) -> Result<(Arc<PeerRuntime>, RoomStateSnapshot), String> {
+    let invite = decode_invite(&invite_code)?;
+    let (socket, hs) = connect_with_timeout(&invite, &nickname, password.as_deref()).await?;
+    let (out_tx, out_rx) = mpsc::unbounded_channel();
     let (shutdown_tx, _) = watch::channel(false);
-    let last_host_seen = Arc::new(StdMutex::new(Instant::now()));
-
     let initial_snap = RoomStateSnapshot {
         active: true,
+        signaling_reconnecting: false,
         role: "peer".to_string(),
         channel_id: invite.channel_id.clone(),
         host_instance_id: hs.host_instance_id,
         local_peer_id: hs.assigned_peer_id.clone(),
-        mode: invite.mode,
+        mode: invite.mode.clone(),
         generation: 0,
         max_members: 10,
         password_protected: hs.password_protected,
         invite_code: Some(invite_code.trim().to_string()),
-        fingerprint: Some(invite.fp),
-        listen_addr: Some(remote_addr_str),
+        fingerprint: Some(invite.fp.clone()),
+        listen_addr: Some(format!("{}:{}", invite.host, invite.port)),
         peers: Vec::new(),
         mesh_warnings: Vec::new(),
         last_rtt_ms: None,
     };
 
     let runtime = Arc::new(PeerRuntime {
-        local_peer_id: hs.assigned_peer_id,
+        local_peer_id: StdMutex::new(hs.assigned_peer_id),
         state: RwLock::new(initial_snap.clone()),
-        tx: out_tx.clone(),
-        last_host_seen: last_host_seen.clone(),
+        outbound: StdMutex::new(Outbound {
+            tx: Some(out_tx),
+            nickname,
+            voice_state: None,
+        }),
+        retry: Notify::new(),
         shutdown_tx: shutdown_tx.clone(),
         tasks: Mutex::new(Vec::new()),
-    });
-
-    // Write task (stops on shutdown_rx, and broadcasts shutdown on send error - Nit #2)
-    let app_write = app.clone();
-    let shutdown_write_tx = shutdown_tx.clone();
-    let mut rx_write = shutdown_tx.subscribe();
-    let write_task = tokio::spawn(async move {
-        loop {
-            tokio::select! {
-                _ = rx_write.changed() => break,
-                maybe_env = out_rx.recv() => {
-                    let Some(env) = maybe_env else { break; };
-                    match serde_json::to_string(&env) {
-                        Ok(text) => {
-                            if let Err(e) = ws_sink.send(Message::Text(text.into())).await {
-                                emit_log(&app_write, "error", "wss-client", format!("发送信令失败: {}", e));
-                                let _ = shutdown_write_tx.send(true);
-                                break;
-                            }
-                        }
-                        Err(e) => {
-                            emit_log(&app_write, "error", "wss-client", format!("序列化信令失败: {}", e));
-                        }
-                    }
-                }
-            }
-        }
-    });
-
-    // Read task (broadcasts shutdown on exit so all sibling tasks terminate - W2)
-    let rt_read = runtime.clone();
-    let app_read = app.clone();
-    let mut rx_read = shutdown_tx.subscribe();
-    let read_task = tokio::spawn(async move {
-        loop {
-            tokio::select! {
-                _ = rx_read.changed() => break,
-                msg_opt = ws_source.next() => {
-                    match msg_opt {
-                        Some(Ok(Message::Text(text))) => {
-                            if let Ok(mut guard) = rt_read.last_host_seen.lock() {
-                                *guard = Instant::now();
-                            }
-                            handle_peer_incoming(&rt_read, &app_read, &text).await;
-                        }
-                        Some(Ok(Message::Close(_))) | None => {
-                            emit_log(&app_read, "warn", "wss-client", "房主关闭了 WSS 连接");
-                            break;
-                        }
-                        Some(Ok(_)) => {
-                            if let Ok(mut guard) = rt_read.last_host_seen.lock() {
-                                *guard = Instant::now();
-                            }
-                        }
-                        Some(Err(e)) => {
-                            emit_log(&app_read, "error", "wss-client", format!("WSS 读取异常: {}", e));
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-
-        let _ = rt_read.shutdown_tx.send(true);
-        let mut snap = rt_read.state.write().await;
-        snap.active = false;
-        emit_state(&app_read, &snap);
-    });
-
-    // 5s ping + 15s timeout watchdog
-    let tx_ping = out_tx;
-    let rt_watchdog = runtime.clone();
-    let app_watchdog = app.clone();
-    let mut rx_ping = shutdown_tx.subscribe();
-    let ping_task = tokio::spawn(async move {
-        let mut interval = tokio::time::interval(HEARTBEAT_INTERVAL);
-        loop {
-            tokio::select! {
-                _ = rx_ping.changed() => break,
-                _ = interval.tick() => {
-                    let elapsed = rt_watchdog
-                        .last_host_seen
-                        .lock()
-                        .map(|t| t.elapsed())
-                        .unwrap_or(Duration::ZERO);
-                    if elapsed > HEARTBEAT_TIMEOUT {
-                        let msg = "与房主的心跳已超时（>15s），请检查 Radmin VPN 或网络连接";
-                        emit_log(&app_watchdog, "error", "wss-client", msg);
-                        emit_network_alert(&app_watchdog, "heartbeat_timeout", msg);
-                        emit_network_status(&app_watchdog, false, "heartbeat_timeout", msg);
-                        {
-                            let mut snap = rt_watchdog.state.write().await;
-                            snap.active = false;
-                            emit_state(&app_watchdog, &snap);
-                        }
-                        let _ = rt_watchdog.shutdown_tx.send(true);
-                        break;
-                    }
-
-                    let ts = Utc::now().timestamp_millis() as u64;
-                    if tx_ping
-                        .send(SignalEnvelope::new("ping", json!({ "ts": ts })))
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-            }
-        }
     });
 
     // 3s Radmin / adapter online monitor using spawn_blocking (W3)
@@ -366,6 +296,7 @@ pub async fn join_room_runtime(
         .map(|list| list.iter().any(|a| a.is_radmin && a.is_up))
         .unwrap_or(false);
     let is_loopback_invite = invite.host == "127.0.0.1" || invite.host == "localhost";
+    let rt_net = runtime.clone();
     let app_net = app.clone();
     let mut rx_net = shutdown_tx.subscribe();
     let net_watch_task = tokio::spawn(async move {
@@ -396,6 +327,7 @@ pub async fn join_room_runtime(
                             emit_network_status(&app_net, false, "radmin_down", reason);
                         } else if ok && !prev_ok {
                             prev_ok = true;
+                            rt_net.trigger_reconnect();
                             emit_log(&app_net, "info", "network", "本机网络适配器已恢复在线");
                             emit_network_status(&app_net, true, "ok", "");
                         }
@@ -405,19 +337,159 @@ pub async fn join_room_runtime(
         }
     });
 
-    {
-        let mut tasks = runtime.tasks.lock().await;
-        tasks.push(write_task);
-        tasks.push(ping_task);
-        tasks.push(read_task);
-        tasks.push(net_watch_task);
-    }
-
     emit_state(&app, &initial_snap);
+    let supervisor = tokio::spawn(supervise(
+        runtime.clone(),
+        app,
+        invite,
+        password,
+        socket,
+        out_rx,
+    ));
+    runtime
+        .tasks
+        .lock()
+        .await
+        .extend([supervisor, net_watch_task]);
     Ok((runtime, initial_snap))
 }
 
-async fn handle_peer_incoming(runtime: &Arc<PeerRuntime>, app: &AppHandle, text: &str) {
+async fn supervise<R: tauri::Runtime>(
+    runtime: Arc<PeerRuntime>,
+    app: AppHandle<R>,
+    invite: InvitePayload,
+    password: Option<String>,
+    mut socket: Socket,
+    mut rx: mpsc::UnboundedReceiver<SignalEnvelope>,
+) {
+    loop {
+        drive_socket(&runtime, &app, socket, rx).await;
+        runtime.outbound.lock().unwrap().tx = None;
+        let snapshot = {
+            let mut state = runtime.state.write().await;
+            state.signaling_reconnecting = true;
+            state.clone()
+        };
+        emit_state(&app, &snapshot);
+        emit_network_alert(&app, "signaling_reconnecting", "Signaling reconnecting...");
+        let mut delay = 2;
+        loop {
+            if *runtime.shutdown_tx.borrow() {
+                return;
+            }
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(delay)) => {}
+                _ = runtime.retry.notified() => {}
+            }
+            let nick = runtime.outbound.lock().unwrap().nickname.clone();
+            match connect_with_timeout(&invite, &nick, password.as_deref()).await {
+                Ok((next, hs)) => {
+                    socket = next;
+                    let (tx, next_rx) = mpsc::unbounded_channel();
+                    rx = next_rx;
+                    {
+                        let mut out = runtime.outbound.lock().unwrap();
+                        let _ = tx.send(SignalEnvelope::new(
+                            "profile_update",
+                            json!({"nickname":out.nickname}),
+                        ));
+                        if let Some(voice) = &out.voice_state {
+                            let _ = tx.send(voice.clone());
+                        }
+                        out.tx = Some(tx);
+                    }
+                    *runtime.local_peer_id.lock().unwrap() = hs.assigned_peer_id.clone();
+                    let snapshot = {
+                        let mut state = runtime.state.write().await;
+                        state.local_peer_id = hs.assigned_peer_id;
+                        state.host_instance_id = hs.host_instance_id;
+                        state.password_protected = hs.password_protected;
+                        state.signaling_reconnecting = false;
+                        state.peers.clear(); // The following room_state owns the new membership.
+                        state.generation = 0;
+                        state.last_rtt_ms = None;
+                        state.mesh_warnings.clear();
+                        state.clone()
+                    };
+                    emit_state(&app, &snapshot);
+                    emit_network_status(&app, true, "ok", "");
+                    break;
+                }
+                Err(err)
+                    if [
+                        "[invalid_password]",
+                        "[subnet_denied]",
+                        "[channel_mismatch]",
+                        "[room_full]",
+                    ]
+                    .iter()
+                    .any(|code| err.starts_with(code)) =>
+                {
+                    let snapshot = {
+                        let mut state = runtime.state.write().await;
+                        state.active = false;
+                        state.signaling_reconnecting = false;
+                        state.clone()
+                    };
+                    runtime.shutdown_tx.send_replace(true);
+                    emit_state(&app, &snapshot);
+                    emit_network_alert(&app, "auth_err", &err);
+                    return;
+                }
+                Err(_) => delay = (delay * 2).min(15),
+            }
+        }
+    }
+}
+
+async fn drive_socket<R: tauri::Runtime>(
+    runtime: &Arc<PeerRuntime>,
+    app: &AppHandle<R>,
+    socket: Socket,
+    mut rx: mpsc::UnboundedReceiver<SignalEnvelope>,
+) {
+    let (mut sink, mut source) = socket.split();
+    let writer = async {
+        while let Some(env) = rx.recv().await {
+            let text = serde_json::to_string(&env).expect("JSON signal envelope");
+            if sink.send(Message::Text(text.into())).await.is_err() {
+                break;
+            }
+        }
+    };
+    let reader = async {
+        while let Ok(Some(Ok(frame))) = tokio::time::timeout(HEARTBEAT_TIMEOUT, source.next()).await
+        {
+            match frame {
+                Message::Text(text) => handle_peer_incoming(runtime, app, &text).await,
+                Message::Close(_) => break,
+                _ => {}
+            }
+        }
+    };
+    let heartbeat = async {
+        let mut ticks = tokio::time::interval(HEARTBEAT_INTERVAL);
+        loop {
+            ticks.tick().await;
+            if runtime
+                .send_envelope(SignalEnvelope::new(
+                    "ping",
+                    json!({"ts": Utc::now().timestamp_millis()}),
+                ))
+                .is_err()
+            {
+                break;
+            }
+        }
+    };
+    tokio::select! { _ = writer => {}, _ = reader => {}, _ = heartbeat => {} }
+}
+
+async fn handle_peer_incoming<R: tauri::Runtime>(
+    runtime: &Arc<PeerRuntime>,
+    app: &AppHandle<R>,
+    text: &str,
+) {
     let env: SignalEnvelope = match serde_json::from_str(text) {
         Ok(v) => v,
         Err(_) => {
@@ -533,9 +605,7 @@ async fn handle_peer_incoming(runtime: &Arc<PeerRuntime>, app: &AppHandle, text:
         }
         "ping" => {
             let ts = env.payload.get("ts").cloned().unwrap_or(json!(0));
-            let _ = runtime
-                .tx
-                .send(SignalEnvelope::new("pong", json!({ "ts": ts })));
+            let _ = runtime.send_envelope(SignalEnvelope::new("pong", json!({ "ts": ts })));
         }
         "pong" => {
             if let Some(ts) = env.payload.get("ts").and_then(|v| v.as_u64()) {
@@ -547,7 +617,12 @@ async fn handle_peer_incoming(runtime: &Arc<PeerRuntime>, app: &AppHandle, text:
             }
         }
         other => {
-            emit_log(app, "debug", "wss-client", format!("忽略未处理消息类型: {}", other));
+            emit_log(
+                app,
+                "debug",
+                "wss-client",
+                format!("忽略未处理消息类型: {}", other),
+            );
         }
     }
 }
@@ -556,6 +631,125 @@ async fn handle_peer_incoming(runtime: &Arc<PeerRuntime>, app: &AppHandle, text:
 mod tests {
     use super::*;
     use tokio::net::TcpListener;
+
+    async fn serve_handshake(
+        listener: &TcpListener,
+        tls: &tokio_rustls::TlsAcceptor,
+        reply: SignalEnvelope,
+    ) -> tokio_tungstenite::WebSocketStream<tokio_rustls::server::TlsStream<TcpStream>> {
+        let (tcp, _) = listener.accept().await.unwrap();
+        let mut ws = tokio_tungstenite::accept_async(tls.accept(tcp).await.unwrap())
+            .await
+            .unwrap();
+        let hello = ws.next().await.unwrap().unwrap();
+        let hello: SignalEnvelope = serde_json::from_str(hello.to_text().unwrap()).unwrap();
+        assert_eq!(hello.payload["channel_id"], "ch_0123456789abcdef");
+        assert!(hello.payload["password"] == "fixture");
+        ws.send(Message::Text(serde_json::to_string(&reply).unwrap().into()))
+            .await
+            .unwrap();
+        ws
+    }
+
+    async fn run_restart_case(reject: bool) {
+        use crate::network::encode_invite;
+        use crate::security::{build_tls_server_config, load_or_create_identity, CertMode};
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let identity =
+            load_or_create_identity(CertMode::Ephemeral, std::path::Path::new("."), &[]).unwrap();
+        let tls = tokio_rustls::TlsAcceptor::from(build_tls_server_config(&identity).unwrap());
+        let invite = encode_invite(&InvitePayload {
+            v: 2,
+            mode: crate::storage::ChannelMode::Persistent,
+            host: addr.ip().to_string(),
+            port: addr.port(),
+            channel_id: "ch_0123456789abcdef".into(),
+            fp: identity.fingerprint_sha256,
+        })
+        .unwrap();
+        let app = tauri::test::mock_app();
+        let join = join_room_runtime(
+            app.handle().clone(),
+            invite,
+            "Alice".into(),
+            Some("fixture".into()),
+        );
+        let accepted = |peer| {
+            SignalEnvelope::new(
+                "auth_ok",
+                json!({"member_session_id":peer, "host_instance_id":peer}),
+            )
+        };
+        let (result, socket) =
+            tokio::join!(join, serve_handshake(&listener, &tls, accepted("first")));
+        let (runtime, _) = result.unwrap();
+        drop(listener);
+        drop(socket);
+        loop {
+            let snap = runtime.state.read().await.clone();
+            assert!(snap.active);
+            if snap.signaling_reconnecting {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let voice = SignalEnvelope::new(
+            "voice_state",
+            json!({"is_mic_muted":true,"is_deafened":false}),
+        );
+        assert!(runtime.send_envelope(voice).is_err());
+        let listener = TcpListener::bind(addr).await.unwrap();
+        let response = if reject {
+            SignalEnvelope::new(
+                "auth_err",
+                json!({"code":"invalid_password","message":"Rejected"}),
+            )
+        } else {
+            accepted("second")
+        };
+        if reject {
+            runtime.trigger_reconnect();
+        }
+        let mut socket = serve_handshake(&listener, &tls, response).await;
+        loop {
+            let snap = runtime.state.read().await.clone();
+            if !snap.signaling_reconnecting {
+                assert_eq!(snap.active, !reject);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        if reject {
+            runtime.trigger_reconnect();
+            assert!(
+                tokio::time::timeout(Duration::from_millis(2200), listener.accept())
+                    .await
+                    .is_err()
+            );
+        } else {
+            assert_eq!(runtime.local_peer_id(), "second");
+            let profile = socket.next().await.unwrap().unwrap();
+            let voice = socket.next().await.unwrap().unwrap();
+            assert!(profile.to_text().unwrap().contains("Alice"));
+            assert!(voice.to_text().unwrap().contains("voice_state"));
+        }
+        runtime.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn reconnects_to_restarted_pinned_host() {
+        tokio::time::timeout(Duration::from_secs(12), run_restart_case(false))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn fatal_reconnect_rejection_ends_session() {
+        tokio::time::timeout(Duration::from_secs(12), run_restart_case(true))
+            .await
+            .unwrap();
+    }
 
     #[tokio::test]
     async fn handshake_returns_err_on_auth_err_and_ok_with_authoritative_id() {
@@ -571,9 +765,11 @@ mod tests {
                     "auth_err",
                     json!({ "code": "room_full", "message": "房间人数已达上限 (2/2)" }),
                 );
-                ws.send(Message::Text(serde_json::to_string(&err_env).unwrap().into()))
-                    .await
-                    .unwrap();
+                ws.send(Message::Text(
+                    serde_json::to_string(&err_env).unwrap().into(),
+                ))
+                .await
+                .unwrap();
             }
 
             // Connection 2: accept with authoritative member_session_id
@@ -587,9 +783,11 @@ mod tests {
                         "host_instance_id": "inst-123",
                     }),
                 );
-                ws.send(Message::Text(serde_json::to_string(&ok_env).unwrap().into()))
-                    .await
-                    .unwrap();
+                ws.send(Message::Text(
+                    serde_json::to_string(&ok_env).unwrap().into(),
+                ))
+                .await
+                .unwrap();
             }
         });
 

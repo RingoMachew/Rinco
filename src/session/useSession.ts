@@ -14,6 +14,7 @@ import type {
 
 const IDLE_ROOM_STATE: RoomStateSnapshot = {
   active: false,
+  signaling_reconnecting: false,
   role: "idle",
   channel_id: "",
   host_instance_id: "",
@@ -101,6 +102,9 @@ export function useSession() {
       }
       prevActiveRef.current = next.active;
       setRoomState(next);
+      if (!next.signaling_reconnecting) {
+        setNetworkAlert(prev => prev?.kind === "signaling_reconnecting" ? null : prev);
+      }
     });
     const unlistenLogPromise = listen<LogEvent>("room://log", (event) => {
       if (!loggingEnabledRef.current) return;
@@ -179,7 +183,8 @@ export function useSession() {
           password: password || null,
         });
         setRoomState((prev) =>
-          prev.active && prev.channel_id === snap.channel_id && prev.generation > snap.generation
+          prev.active && prev.channel_id === snap.channel_id &&
+          (prev.signaling_reconnecting || prev.generation > snap.generation)
             ? prev
             : snap,
         );
@@ -270,6 +275,7 @@ export function useSession() {
     startHost,
     joinRoom,
     stopRoom,
+    retrySignaling: () => invoke<void>("cmd_retry_signaling").catch(err => setError(String(err))),
     setMaxMembers,
     updateNickname,
   };

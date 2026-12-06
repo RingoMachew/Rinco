@@ -121,6 +121,12 @@ async fn cmd_join_room(
 }
 
 #[tauri::command]
+async fn cmd_retry_signaling(state: State<'_, AppState>) -> Result<(), String> {
+    state.room.retry_signaling().await;
+    Ok(())
+}
+
+#[tauri::command]
 async fn cmd_stop_room(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     state.room.stop_session(&app).await
 }
@@ -249,6 +255,7 @@ pub fn run() {
             cmd_start_host,
             cmd_join_room,
             cmd_stop_room,
+            cmd_retry_signaling,
             cmd_set_max_members,
             cmd_update_nickname,
             cmd_update_voice_state,

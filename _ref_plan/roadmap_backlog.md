@@ -112,7 +112,7 @@
 ## 四、阶段 2：房主交接、桌面体验与反馈闭环
 
 - [ ] **主动「交接并重连」**：实现 `handover_req` / `handover_invite` 完整流程（含目标不可达、部分成员迁移失败的异常兜底）。
-- [ ] **房主异常离线保活**：心跳 15 秒超时后提示「信令离线，已有语音可能继续」，**不主动销毁尚正常的成员间 WebRTC 通话**，后台有限次尝试重连原房主（严格验指纹）。
+- [x] **房主异常离线保活与弱网两级自愈（WP-2A.1 已验收通过）**：WSS 断连或 15s 心跳超时后保持 `active=true`、`signaling_reconnecting=true`，**绝不销毁仍在正常通话的成员间 WebRTC 会话**；后台按 `2s→4s→8s→15s` 严格验 256-bit 指纹自动重连（网卡恢复/手动重试可立即唤醒，致命鉴权拒绝自动熔断）；前端落地 WebRTC 两级自愈（ICE `disconnected` 4s 主动重启 + 连续失败仅原地重建故障 `PeerSession`、严格不波及健康对端）。
 - [ ] **系统托盘与桌面生命周期**：关闭窗口区分「最小化到托盘」与「彻底退出」；托盘菜单同步静音状态；锁屏/系统休眠时自动静音保护。
 - [ ] **持久化设备证书一键重连**：依托 `PersistentDevice` 证书与 `SavedChannelEntry.trusted_fingerprints`，打通「最近房间」免重复核验一键重连。
 - [ ] **成员一键反馈问题给房主（响应需求 #8）**：新增 WSS `member_report` 消息类型（含用户简短备注 + 脱敏后的 RTT/丢包/JitterBuffer/ICE 状态快照，禁止携带敏感信息），房主端弹窗/角标提醒并做频率限流防刷屏。
@@ -201,4 +201,5 @@
 | **2026-12-06** | 清理 `.gitignore`（忽略 `_ref_ui_structure/` 与 `source-code.zip`）并推送阶段 1 基线至 `Rinco`（`2fbb7cc`）；完成 **WP-1E 阶段 1 封板文档与交接基建验收通过**：新增根目录 `AGENTS.md`，更新 `docs/DECISIONS.md` 第 5 节契约冻结快照、`docs/PROGRESS.md` 与 `docs/TESTING.md`，业务代码零改动、全量测试与构建绿灯。 |
 | **2026-12-06** | 完成双 AI 协同首轮实战（Astra 6.2 实证审计 + **WP-1F 10 项审计缺陷定点修复验收通过**）：修复并发麦克风采集轨泄漏、离房旧对端复活、`joinRoom` 晚到回包覆盖新快照、`emitStats` 竞态空指针、输出设备切换失败提前解除暂停、建房弹窗取消残留密码、Rust 三处锁纪律违规及小房间 IP 限流 TTL 未过期清理；3 份取证测试全部收编进默认回归门禁，`npm test` 18/18、`npm run build`、`cargo test --offline` 32/32 全绿。 |
 | **2026-12-06** | 完成 **WP-1G（正式品牌更名 Rinco + 图标替换 + 旧版调试台 7 项功能全量恢复）验收通过**：基于 `Rinco_icon.png` 生成全套 Tauri 图标与轻量前端 Logo，升级 `tauri.conf.json` 为 `Rinco` / `0.2.0` / `com.rinco.app` 并产出 Windows NSIS 安装包 `Rinco_0.2.0_x64-setup.exe`（3.55 MiB）；新 UI 补齐自定义监听端口、首页/侧栏切换与刷新网卡、诊断页房间 TLS 指纹/邀请码/JSONL 路径/周期流量增量/快捷键计数、VoiceDock 快捷音量滑块及最近房间 Fill 回填；50 项全量测试与 Release 构建全绿。 |
+| **2026-12-06** | 完成 **WP-2A.1（断联保活、WSS 自动重连与 WebRTC 两级自愈）验收通过**：Rust `client.rs` 重构为 `supervise` 监督循环（断连/15s 超时保活不杀通话、`2s→4s→8s→15s` 退避自动重连、网卡恢复/手动 `cmd_retry_signaling` 立即唤醒、致命鉴权错误熔断、重连后自动重发昵称与语音态）；前端实现 `disconnected` 4s 一级 ICE Restart 与连续失败二级单对端原地重建（8s 冷却/3 次上限，恢复/手动重置预算，健康对端零干扰）；`npm test` 22/22、`npm run build`、`cargo test --offline` 34/34 全绿。 |
 | **2026-12-05** | 纳入长期规划：在 V1.0 封板后的演进路线中新增「模式 A：WebRTC 原生穿透（轻量公网信令中继 + 可配置 STUN/TURN）」，与模式 0 并存并为 V1.5 移动端提供跨外网基础。 |

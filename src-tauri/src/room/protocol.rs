@@ -67,6 +67,8 @@ pub struct MeshIsolationWarning {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RoomStateSnapshot {
     pub active: bool,
+    #[serde(default)]
+    pub signaling_reconnecting: bool,
     pub role: String,
     pub channel_id: String,
     pub host_instance_id: String,
@@ -128,7 +130,7 @@ pub fn sanitize_nickname(raw: &str, fallback_prefix: &str, peer_id: &str) -> Str
     format!("{}-{}", fallback_prefix, suffix)
 }
 
-pub fn emit_log(app: &AppHandle, level: &str, source: &str, message: impl Into<String>) {
+pub fn emit_log<R: tauri::Runtime>(app: &AppHandle<R>, level: &str, source: &str, message: impl Into<String>) {
     let evt = LogEvent {
         ts: Utc::now().format("%H:%M:%S%.3f").to_string(),
         level: level.to_string(),
@@ -138,15 +140,15 @@ pub fn emit_log(app: &AppHandle, level: &str, source: &str, message: impl Into<S
     let _ = app.emit("room://log", evt);
 }
 
-pub fn emit_state(app: &AppHandle, snapshot: &RoomStateSnapshot) {
+pub fn emit_state<R: tauri::Runtime>(app: &AppHandle<R>, snapshot: &RoomStateSnapshot) {
     let _ = app.emit("room://state", snapshot.clone());
 }
 
-pub fn emit_rtc_signal(app: &AppHandle, signal: RoomSignalEvent) {
+pub fn emit_rtc_signal<R: tauri::Runtime>(app: &AppHandle<R>, signal: RoomSignalEvent) {
     let _ = app.emit("room://rtc-signal", signal);
 }
 
-pub fn emit_network_status(app: &AppHandle, ok: bool, kind: &str, reason: impl Into<String>) {
+pub fn emit_network_status<R: tauri::Runtime>(app: &AppHandle<R>, ok: bool, kind: &str, reason: impl Into<String>) {
     let _ = app.emit(
         "network://status",
         NetworkStatusEvent {
@@ -157,7 +159,7 @@ pub fn emit_network_status(app: &AppHandle, ok: bool, kind: &str, reason: impl I
     );
 }
 
-pub fn emit_network_alert(app: &AppHandle, kind: &str, message: impl Into<String>) {
+pub fn emit_network_alert<R: tauri::Runtime>(app: &AppHandle<R>, kind: &str, message: impl Into<String>) {
     let _ = app.emit(
         "room://network-alert",
         NetworkAlertEvent {

@@ -75,6 +75,7 @@ export function RincoApp() {
     startHost,
     joinRoom,
     stopRoom,
+    retrySignaling,
     setMaxMembers,
     updateNickname,
   } = useSession();
@@ -128,7 +129,7 @@ export function RincoApp() {
     resolveOutputDeviceLoss,
     changeInputGain,
     changeOutputVolume,
-    restartIce,
+    recoverPeers,
   } = useVoice(
     roomState,
     settings.input_device_id,
@@ -138,7 +139,12 @@ export function RincoApp() {
     settings.default_unmuted_on_join,
     appendLog,
     audioOptions,
+    networkStatus.ok,
   );
+
+  const retryConnections = async () => {
+    await Promise.all([retrySignaling(), recoverPeers()]);
+  };
 
   toggleMuteRef.current = () => {
     toggleMute(true);
@@ -388,6 +394,9 @@ export function RincoApp() {
     roomState.mode === "ephemeral";
 
   const globalBanner = (() => {
+    if (roomState.active && roomState.signaling_reconnecting) {
+      return { tone: "warn" as const, text: "Signaling reconnecting... Active P2P voice calls are kept alive." };
+    }
     if (bannerDismissed) return null;
     if (!isOnline) {
       return {
@@ -471,22 +480,22 @@ export function RincoApp() {
                   Select Mic
                 </button>
               )}
-              {roomState.active && !inputDeviceLost && (
+              {roomState.active && (!inputDeviceLost || roomState.signaling_reconnecting) && (
                 <button
                   type="button"
-                  disabled={iceRestartState.status === "restarting"}
-                  onClick={() => void restartIce()}
+                  onClick={() => void retryConnections()}
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-elevated/60 hover:bg-elevated border border-current/25 text-[11px] font-medium"
                 >
                   <IconRefresh
                     size={12}
                     className={iceRestartState.status === "restarting" ? "animate-spin" : ""}
                   />
-                  <span>Reconnect ICE</span>
+                  <span>Retry Now</span>
                 </button>
               )}
               <button
                 type="button"
+                hidden={roomState.signaling_reconnecting}
                 onClick={() => setBannerDismissed(true)}
                 className="text-[11px] opacity-75 hover:opacity-100 px-1"
               >
@@ -540,7 +549,7 @@ export function RincoApp() {
               formatDuration={formatDuration}
               buildMarkdownReport={buildMarkdownReport}
               iceRestartState={iceRestartState}
-              onRestartIce={restartIce}
+              onRestartIce={retryConnections}
             />
           ) : isViewingActiveQuickRoom || isViewingActiveChannel ? (
             <VoiceRoomView

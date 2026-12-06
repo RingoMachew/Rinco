@@ -147,7 +147,7 @@ export function DiagnosticsView({
 
           <button
             type="button"
-            disabled={!roomState.active || iceRestartState.status === "restarting"}
+            disabled={!roomState.active}
             onClick={() => void onRestartIce()}
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-elevated hover:bg-highest disabled:opacity-45 border border-border-subtle text-[12px] text-fg transition-colors"
           >
@@ -155,7 +155,7 @@ export function DiagnosticsView({
               size={13}
               className={iceRestartState.status === "restarting" ? "animate-spin" : ""}
             />
-            <span>Restart ICE</span>
+            <span>Recover connections</span>
           </button>
 
           <button

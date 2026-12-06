@@ -28,6 +28,9 @@ export interface PeerSessionHost {
     data: unknown,
   ) => Promise<void>;
   onLog: (level: LogEvent["level"], source: string, message: string) => void;
+  canSignal: () => boolean;
+  onPeerNeedsRebuild: (peerId: string) => void;
+  onPeerConnected: (peerId: string) => void;
   onStatsDirty: () => void;
   onIceRestartState: (status: IceRestartStatus, message: string) => void;
   getEffectiveOutputGain: (peerVolume: number) => number;
@@ -38,6 +41,7 @@ export interface PeerSessionHost {
 }
 
 export class PeerSession {
+  public readonly localPeerId: string;
   public readonly remotePeerId: string;
   public readonly pc: RTCPeerConnection;
   public readonly createdAtMs = Date.now();
@@ -79,6 +83,7 @@ export class PeerSession {
     stream: MediaStream,
     host: PeerSessionHost,
   ) {
+    this.localPeerId = localPeerId;
     this.remotePeerId = remotePeerId;
     this.polite = localPeerId.localeCompare(remotePeerId) > 0;
     this.host = host;
@@ -132,34 +137,15 @@ export class PeerSession {
         `[${this.remotePeerId}] iceConnectionState -> ${pc.iceConnectionState}`,
       );
       if (pc.iceConnectionState === "connected" || pc.iceConnectionState === "completed") {
+        this.host.onPeerConnected(this.remotePeerId);
         this.iceRestartAttempts = 0;
         this.clearIceRestartTimer();
         if (this.isRestartingIce) {
           this.isRestartingIce = false;
           this.host.onIceRestartState("succeeded", `与 ${this.remotePeerId} 的语音连接已恢复`);
         }
-      } else if (pc.iceConnectionState === "failed") {
-        if (this.iceRestartAttempts < MAX_ICE_RESTART_ATTEMPTS && !this.iceRestartTimer) {
-          this.iceRestartAttempts += 1;
-          const attempt = this.iceRestartAttempts;
-          this.isRestartingIce = true;
-          this.host.onIceRestartState(
-            "restarting",
-            `${this.remotePeerId} 连接中断，${ICE_RESTART_BACKOFF_MS / 1000}s 后自动重连 (${attempt}/${MAX_ICE_RESTART_ATTEMPTS})`,
-          );
-          this.host.onLog(
-            "warn",
-            "webrtc",
-            `[${this.remotePeerId}] ICE 失败，${ICE_RESTART_BACKOFF_MS / 1000}s 后自动第 ${attempt}/${MAX_ICE_RESTART_ATTEMPTS} 次 ICE Restart`,
-          );
-          this.iceRestartTimer = setTimeout(() => {
-            this.iceRestartTimer = null;
-            void this.restartIce();
-          }, ICE_RESTART_BACKOFF_MS);
-        } else if (this.iceRestartAttempts >= MAX_ICE_RESTART_ATTEMPTS) {
-          this.isRestartingIce = false;
-          this.host.onIceRestartState("failed", `与 ${this.remotePeerId} 自动重连已达上限`);
-        }
+      } else if (pc.iceConnectionState === "failed" || pc.iceConnectionState === "disconnected") {
+        this.scheduleRecovery(pc.iceConnectionState === "disconnected" ? 4000 : ICE_RESTART_BACKOFF_MS);
       }
       this.host.onStatsDirty();
     };
@@ -191,6 +177,7 @@ export class PeerSession {
         }
 
         const ctx = await this.host.ensureAudioContext();
+        if (pc.connectionState === "closed") return;
         const rSource = ctx.createMediaStreamSource(rawRemoteStream);
         const rGain = ctx.createGain();
         const rAnalyser = ctx.createAnalyser();
@@ -565,6 +552,23 @@ export class PeerSession {
     };
   }
 
+  public scheduleRecovery(delay: number): void {
+    if (this.iceRestartTimer !== null || this.pc.connectionState === "closed") return;
+    this.iceRestartTimer = setTimeout(() => {
+      this.iceRestartTimer = null;
+      if (!this.host.canSignal()) return;
+      const ice = this.pc.iceConnectionState;
+      if (ice === "connected" || ice === "completed" || this.pc.connectionState === "closed") return;
+      if (this.iceRestartAttempts >= MAX_ICE_RESTART_ATTEMPTS) {
+        this.host.onPeerNeedsRebuild(this.remotePeerId);
+        return;
+      }
+      this.iceRestartAttempts++;
+      void this.restartIce();
+      this.scheduleRecovery(4000);
+    }, delay);
+  }
+
   private clearIceRestartTimer(): void {
     if (this.iceRestartTimer !== null) {
       clearTimeout(this.iceRestartTimer);
@@ -610,6 +614,11 @@ export class PeerSession {
       this.remoteAudio.srcObject = null;
     }
     try {
+      this.pc.oniceconnectionstatechange = null;
+      this.pc.onnegotiationneeded = null;
+      this.pc.onicecandidate = null;
+      this.pc.ontrack = null;
+      this.pc.onconnectionstatechange = null;
       this.pc.close();
     } catch {
       // ignore

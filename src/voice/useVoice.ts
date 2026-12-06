@@ -42,6 +42,7 @@ export function useVoice(
   defaultUnmutedOnJoin: boolean,
   onLog: (level: LogEvent["level"], source: string, message: string) => void,
   audioOptions?: VoiceAudioOptions,
+  networkOk = true,
 ) {
   const [muted, setMuted] = useState(true);
   const [deafened, setDeafened] = useState(false);
@@ -179,6 +180,7 @@ export function useVoice(
       return;
     }
 
+    if (roomState.signaling_reconnecting) return;
     const remotePeerIds = remotePeerIdsKey ? remotePeerIdsKey.split(",") : [];
     const currentInputId = inputDeviceIdRef.current;
     if (remotePeerIds.length > 0) {
@@ -206,10 +208,27 @@ export function useVoice(
   }, [
     roomState.active,
     roomState.local_peer_id,
+    roomState.signaling_reconnecting,
     remotePeerIdsKey,
     onLog,
     refreshDevices,
   ]);
+
+  const previousNetwork = useRef(networkOk);
+  const previousReconnect = useRef(roomState.signaling_reconnecting);
+  useEffect(() => {
+    const recovered = (!previousNetwork.current && networkOk) ||
+      (previousReconnect.current && !roomState.signaling_reconnecting);
+    previousNetwork.current = networkOk;
+    previousReconnect.current = roomState.signaling_reconnecting;
+    const engine = engineRef.current!;
+    engine.setSignalingReconnecting(Boolean(roomState.signaling_reconnecting));
+    if (!roomState.active || roomState.signaling_reconnecting) return;
+    const recover = () => { void engine.recoverUnhealthyPeers(); };
+    if (recovered) recover();
+    window.addEventListener("online", recover);
+    return () => window.removeEventListener("online", recover);
+  }, [networkOk, roomState.active, roomState.signaling_reconnecting]);
 
   // Poll getStats() every 1 second while in an active room
   useEffect(() => {
@@ -311,8 +330,8 @@ export function useVoice(
     return engineRef.current?.setOutputVolume(volume) ?? volume;
   }, []);
 
-  const restartIce = useCallback(async () => {
-    await engineRef.current?.restartIce();
+  const recoverPeers = useCallback(async () => {
+    await engineRef.current?.recoverUnhealthyPeers(true);
   }, []);
 
   return {
@@ -337,6 +356,6 @@ export function useVoice(
     resolveOutputDeviceLoss,
     changeInputGain,
     changeOutputVolume,
-    restartIce,
+    recoverPeers,
   };
 }

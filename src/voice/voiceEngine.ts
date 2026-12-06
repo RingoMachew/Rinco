@@ -41,6 +41,13 @@ export class VoiceEngine {
   private readonly callbacks: VoiceEngineCallbacks;
   private readonly inputPipeline = new InputAudioPipeline();
   private sessions = new Map<string, PeerSession>();
+  private signalingReconnecting = false;
+
+  public setSignalingReconnecting(reconnecting: boolean): void {
+    this.signalingReconnecting = reconnecting;
+  }
+
+  private rebuilds = new Map<string, { attempts: number; lastAt: number }>();
   private peerVolumes = new Map<string, number>();
 
   private muted = true;
@@ -417,15 +424,47 @@ export class VoiceEngine {
     const targetSet = new Set(remotePeerIds);
 
     for (const [pid, session] of this.sessions.entries()) {
-      if (!targetSet.has(pid)) {
+      if (!targetSet.has(pid) || session.localPeerId !== localPeerId) {
         session.dispose();
         this.sessions.delete(pid);
-        this.pendingPreSessionSignals.delete(pid);
+        this.rebuilds.delete(pid);
+        if (!targetSet.has(pid)) this.pendingPreSessionSignals.delete(pid);
         this.callbacks.onLog("info", "webrtc", `成员 ${pid} 已离开，销毁其 PeerSession`);
       }
     }
 
-    const hostBridge: PeerSessionHost = {
+    for (const pid of remotePeerIds) {
+      if (epoch !== this.lifecycleEpoch) return;
+      const existing = this.sessions.get(pid);
+      if (existing && existing.pc.connectionState !== "closed") {
+        continue;
+      }
+      if (existing) {
+        existing.dispose();
+        this.sessions.delete(pid);
+      }
+
+      const session = new PeerSession(localPeerId, pid, generation, track, stream, this.peerHost());
+      session.setPeerVolume(this.peerVolumes.get(pid) ?? 1.0);
+      this.sessions.set(pid, session);
+
+      const buffered = this.pendingPreSessionSignals.get(pid);
+      if (buffered && buffered.length > 0) {
+        this.pendingPreSessionSignals.delete(pid);
+        this.callbacks.onLog("info", "webrtc", `[${pid}] 回放 ${buffered.length} 条预到达信令`);
+        for (const sig of buffered) {
+          if (epoch !== this.lifecycleEpoch) return;
+          if (!sig.to || sig.to === localPeerId) await session.handleSignal(sig);
+        }
+      }
+    }
+  }
+
+  private peerHost(): PeerSessionHost {
+    return {
+      canSignal: () => !this.signalingReconnecting,
+      onPeerConnected: (pid) => this.rebuilds.delete(pid),
+      onPeerNeedsRebuild: (pid) => this.rebuildPeer(pid),
       ensureAudioContext: () =>
         this.inputPipeline.ensureAudioContext((msg) => this.callbacks.onLog("warn", "voice", msg)),
       sendSignal: (kind, to, gen, data) => this.sendSignal(kind, to, gen, data),
@@ -442,31 +481,41 @@ export class VoiceEngine {
       getPlayoutDelayMs: () => this.playoutDelayMs,
       isOutputPausedByDeviceLoss: () => this.outputPausedByDeviceLoss,
     };
+  }
 
-    for (const pid of remotePeerIds) {
-      if (epoch !== this.lifecycleEpoch) return;
-      const existing = this.sessions.get(pid);
-      if (existing && existing.pc.connectionState !== "closed") {
-        continue;
-      }
-      if (existing) {
-        existing.dispose();
-        this.sessions.delete(pid);
-      }
+  private rebuildPeer(peerId: string): void {
+    const old = this.sessions.get(peerId);
+    const track = this.inputPipeline.processedTrack;
+    const stream = this.inputPipeline.processedStream ?? this.inputPipeline.rawStream;
+    if (!old || !track || !stream || track.readyState !== "live") return;
+    const budget = this.rebuilds.get(peerId);
+    if (budget && budget.attempts >= 3) {
+      this.callbacks.onIceRestartState?.({ status: "failed", message: "Automatic recovery exhausted" });
+      return;
+    }
+    const now = Date.now();
+    if (budget && now - budget.lastAt < 8000) {
+      old.scheduleRecovery(8000 - (now - budget.lastAt));
+      return;
+    }
+    this.rebuilds.set(peerId, { attempts: (budget?.attempts ?? 0) + 1, lastAt: now });
+    old.dispose();
+    const session = new PeerSession(old.localPeerId, peerId, 1, track, stream, this.peerHost());
+    session.setPeerVolume(this.getPeerVolume(peerId));
+    this.sessions.set(peerId, session);
+    session.scheduleRecovery(8000);
+  }
 
-      const session = new PeerSession(localPeerId, pid, generation, track, stream, hostBridge);
-      session.setPeerVolume(this.peerVolumes.get(pid) ?? 1.0);
-      this.sessions.set(pid, session);
-
-      const buffered = this.pendingPreSessionSignals.get(pid);
-      if (buffered && buffered.length > 0) {
-        this.pendingPreSessionSignals.delete(pid);
-        this.callbacks.onLog("info", "webrtc", `[${pid}] 回放 ${buffered.length} 条预到达信令`);
-        for (const sig of buffered) {
-          if (epoch !== this.lifecycleEpoch) return;
-          await session.handleSignal(sig);
-        }
-      }
+  public async recoverUnhealthyPeers(forceRebuild = false): Promise<void> {
+    const unhealthy = [...this.sessions.values()].filter(({ pc }) =>
+      pc.iceConnectionState !== "connected" && pc.iceConnectionState !== "completed");
+    if (unhealthy.length === 0 && forceRebuild) {
+      await this.restartIce();
+      return;
+    }
+    for (const session of unhealthy) {
+      this.rebuilds.delete(session.remotePeerId);
+      this.rebuildPeer(session.remotePeerId);
     }
   }
 
@@ -481,7 +530,7 @@ export class VoiceEngine {
 
   public handleSignal(signal: RoomSignalEvent): Promise<void> {
     const session = this.sessions.get(signal.from);
-    if (session) {
+    if (session && (!signal.to || signal.to === session.localPeerId)) {
       return session.handleSignal(signal);
     }
 
@@ -624,6 +673,7 @@ export class VoiceEngine {
       session.dispose();
     }
     this.sessions.clear();
+    this.rebuilds.clear();
     this.pendingPreSessionSignals.clear();
   }
 

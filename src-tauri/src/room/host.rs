@@ -284,6 +284,7 @@ impl HostRuntime {
 
         RoomStateSnapshot {
             active: true,
+            signaling_reconnecting: false,
             role: "host".to_string(),
             channel_id: self.channel_id.clone(),
             host_instance_id: self.host_instance_id.clone(),
