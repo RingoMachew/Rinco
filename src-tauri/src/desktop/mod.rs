@@ -1,3 +1,7 @@
+pub mod power;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub mod tray;
+
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod desktop_impl {
     use std::sync::{Arc, Mutex};
@@ -111,6 +115,7 @@ mod desktop_impl {
                     }
                     st.is_pressed = true;
                     st.last_trigger = Some(now);
+                    drop(st);
                     let _ = app_handle.emit("desktop://mute-toggle", &label);
                 }
                 ShortcutState::Released => {

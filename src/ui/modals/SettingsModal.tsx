@@ -374,6 +374,20 @@ export function SettingsModal({
                   )}
                 </div>
 
+                <section className="space-y-2.5 pt-2 border-t border-border-subtle">
+                  <h3 className="text-[14px] font-semibold text-fg">Desktop &amp; Privacy</h3>
+                  {([
+                    ["minimize_to_tray_on_close", "Minimize to system tray on close"],
+                    ["auto_mute_on_lock", "Auto-mute microphone on lock or sleep"],
+                  ] as const).map(([key, label]) => (
+                    <label key={key} className="flex items-center justify-between gap-3 text-sm text-fg">
+                      {label}
+                      <input type="checkbox" className="accent-accent w-4 h-4" checked={settings[key]}
+                        onChange={e => void onUpdateSettings({ [key]: e.target.checked })} />
+                    </label>
+                  ))}
+                </section>
+
                 <div className="space-y-2.5 pt-2 border-t border-border-subtle">
                   <h3 className="text-[14px] font-semibold text-fg">
                     Appearance Theme

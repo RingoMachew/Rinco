@@ -6,6 +6,7 @@ import { createRoot } from "react-dom/client";
 import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { buildSync } from "esbuild";
+import { useVoice } from "../voice/useVoice.ts";
 import { useSession } from "./useSession.ts";
 
 // React manages hook state, subscriptions, commits and cleanup. The probe
@@ -193,3 +194,46 @@ test("former host choosing leave stops the room without joining the successor", 
   assert.equal(probe.get().handoverState.leftAfterTransfer, 1);
   assert.ok(!probe.calls.some(c => c.cmd === "cmd_join_room"));
 });
+
+for (const { enabled, initiallyMuted, reason, expectMute } of [
+  { enabled: true, initiallyMuted: false, reason: "session_lock", expectMute: true },
+  { enabled: true, initiallyMuted: true, reason: "system_suspend", expectMute: false },
+  { enabled: false, initiallyMuted: false, reason: "session_lock", expectMute: false },
+  { enabled: true, initiallyMuted: false, reason: "system_suspend", expectMute: true },
+]) {
+  test(`desktop force-mute: ${reason}, enabled=${enabled}, initiallyMuted=${initiallyMuted}`, async t => {
+    const track = { enabled: true, readyState: "live", stop() {} };
+    const devices = Object.assign(new EventTarget(), {
+      getUserMedia: async () => ({ getAudioTracks: () => [track] }),
+      enumerateDevices: async () => [],
+    });
+    Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: devices });
+    t.after(() => { delete navigator.mediaDevices; });
+    const calls = [];
+    const logs = [];
+    const log = (_level, _source, message) => logs.push(message);
+    const room = { active: true, channel_id: "test", local_peer_id: "self", peers: [] };
+    let voice;
+    const render = mountProbe(t, () => {
+      voice = useVoice(room, null, null, 1, 1, !initiallyMuted, log, undefined, true, enabled);
+    });
+    const events = new EventTarget();
+    Object.assign(window, { setInterval, clearInterval, addEventListener: events.addEventListener.bind(events),
+      removeEventListener: events.removeEventListener.bind(events) });
+    mockIPC((cmd, args) => { calls.push({ cmd, args }); }, { shouldMockEvents: true });
+    await render();
+    assert.equal(track.enabled, !initiallyMuted);
+    calls.length = 0;
+    await act(async () => {
+      await emit("desktop://force-mute", { reason });
+      await emit("desktop://force-mute", { reason });
+    });
+    assert.equal(voice.muted, initiallyMuted || expectMute);
+    assert.equal(track.enabled, !voice.muted);
+    assert.deepEqual(calls.filter(c => c.cmd === "cmd_update_voice_state").map(c => c.args),
+      expectMute ? [{ isMicMuted: true, isDeafened: false }] : []);
+    assert.deepEqual(calls.filter(c => c.cmd === "cmd_sync_tray_state").map(c => c.args),
+      expectMute ? [{ muted: true, inRoom: true }] : []);
+    assert.equal(logs.filter(m => m === "Microphone auto-muted on system lock/sleep").length, Number(expectMute));
+  });
+}

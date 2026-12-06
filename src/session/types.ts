@@ -20,6 +20,8 @@ export interface AppSettings {
   input_gain: number;
   output_volume: number;
   default_unmuted_on_join: boolean;
+  minimize_to_tray_on_close: boolean;
+  auto_mute_on_lock: boolean;
   max_room_members: number;
   nickname: string;
   strict_subnet_only: boolean;

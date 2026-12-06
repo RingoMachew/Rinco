@@ -82,9 +82,9 @@ export function RincoApp() {
     updateNickname,
   } = useSession();
 
-  const toggleMuteRef = useRef<() => void>(() => {});
-  const handleShortcutToggle = useCallback(() => {
-    toggleMuteRef.current();
+  const toggleMuteRef = useRef<(fromShortcut: boolean) => void>(() => {});
+  const handleShortcutToggle = useCallback((fromShortcut: boolean) => {
+    toggleMuteRef.current(fromShortcut);
   }, []);
 
   const { settings, updateSettings, applyMuteShortcut } = useSettings(
@@ -142,15 +142,14 @@ export function RincoApp() {
     appendLog,
     audioOptions,
     networkStatus.ok,
+    settings.auto_mute_on_lock,
   );
 
   const retryConnections = async () => {
     await Promise.all([retrySignaling(), recoverPeers()]);
   };
 
-  toggleMuteRef.current = () => {
-    toggleMute(true);
-  };
+  toggleMuteRef.current = toggleMute;
 
   const {
     autoEnabled: monitorEnabled,

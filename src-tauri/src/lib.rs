@@ -35,13 +35,26 @@ fn cmd_list_adapters() -> Result<Vec<NetworkAdapterInfo>, String> {
 }
 
 #[tauri::command]
-fn cmd_load_settings(state: State<'_, AppState>) -> Result<AppSettings, String> {
-    state.storage.load_settings()
+fn cmd_load_settings(app: AppHandle, state: State<'_, AppState>) -> Result<AppSettings, String> {
+    let settings = state.storage.load_settings()?;
+    #[cfg(desktop)]
+    app.state::<desktop::tray::TrayState>().set_close_preference(settings.minimize_to_tray_on_close);
+    Ok(settings)
 }
 
 #[tauri::command]
-fn cmd_save_settings(state: State<'_, AppState>, settings: AppSettings) -> Result<(), String> {
-    state.storage.save_settings(&settings)
+fn cmd_save_settings(app: AppHandle, state: State<'_, AppState>, settings: AppSettings) -> Result<(), String> {
+    state.storage.save_settings(&settings)?;
+    #[cfg(desktop)]
+    app.state::<desktop::tray::TrayState>().set_close_preference(settings.minimize_to_tray_on_close);
+    Ok(())
+}
+
+#[tauri::command]
+fn cmd_sync_tray_state(app: AppHandle, muted: bool, in_room: bool) -> Result<(), String> {
+    #[cfg(desktop)]
+    app.state::<desktop::tray::TrayState>().sync(muted, in_room).map_err(|err| err.to_string())?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -238,6 +251,9 @@ pub fn run() {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let builder = builder.plugin(tauri_plugin_global_shortcut::Builder::new().build());
 
+    #[cfg(desktop)]
+    let builder = builder.on_window_event(desktop::tray::on_window_event);
+
     builder
         .setup(|app| {
             let data_dir = app
@@ -252,9 +268,11 @@ pub fn run() {
             let room = Arc::new(RoomManager::new(data_dir));
             let shortcuts = Arc::new(ShortcutManager::default());
 
-            if let Ok(settings) = storage.load_settings() {
-                let _ = shortcuts.register_mute_shortcut(app.handle(), &settings.mute_shortcut);
-            }
+            let settings = storage.load_settings().unwrap_or_default();
+            let _ = shortcuts.register_mute_shortcut(app.handle(), &settings.mute_shortcut);
+            #[cfg(desktop)]
+            desktop::tray::install(app.handle(), settings.minimize_to_tray_on_close)?;
+            desktop::power::start_power_monitor(app.handle())?;
 
             app.manage(AppState {
                 storage,
@@ -268,6 +286,7 @@ pub fn run() {
             cmd_list_adapters,
             cmd_load_settings,
             cmd_save_settings,
+            cmd_sync_tray_state,
             cmd_load_recent_rooms,
             cmd_parse_invite,
             cmd_start_host,
@@ -285,6 +304,12 @@ pub fn run() {
             cmd_set_mute_shortcut,
             cmd_append_monitor_log,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_app, _event| {
+            #[cfg(target_os = "windows")]
+            if matches!(_event, tauri::RunEvent::Exit) {
+                desktop::power::stop_power_monitor(_app);
+            }
+        });
 }

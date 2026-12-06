@@ -12,6 +12,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   input_gain: 1.0,
   output_volume: 1.0,
   default_unmuted_on_join: true,
+  minimize_to_tray_on_close: true,
+  auto_mute_on_lock: true,
   max_room_members: 10,
   nickname: "",
   strict_subnet_only: true,
@@ -58,7 +60,7 @@ function sanitizeSettings(raw: Partial<AppSettings>): AppSettings {
 }
 
 export function useSettings(
-  onMuteToggleShortcut?: () => void,
+  onMuteToggleShortcut?: (fromShortcut: boolean) => void,
   onLog?: (level: "info" | "warn" | "error", source: string, msg: string) => void,
 ) {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
@@ -85,8 +87,8 @@ export function useSettings(
 
   useEffect(() => {
     if (!onMuteToggleShortcut) return;
-    const unlistenPromise = listen<string>("desktop://mute-toggle", () => {
-      onMuteToggleShortcut();
+    const unlistenPromise = listen<string>("desktop://mute-toggle", ({ payload }) => {
+      onMuteToggleShortcut(payload !== "tray");
     });
     return () => {
       void unlistenPromise.then((u) => u());

@@ -7,7 +7,7 @@ import type {
   RoomStateSnapshot,
   VoiceStatsSnapshot,
 } from "../session/types";
-import { type IceRestartFeedback, VoiceEngine } from "./webrtc";
+import { type IceRestartFeedback, VoiceEngine } from "./webrtc.ts";
 
 const IDLE_STATS: VoiceStatsSnapshot = {
   connectionState: "idle",
@@ -43,6 +43,7 @@ export function useVoice(
   onLog: (level: LogEvent["level"], source: string, message: string) => void,
   audioOptions?: VoiceAudioOptions,
   networkOk = true,
+  autoMuteOnLock = true,
 ) {
   const [muted, setMuted] = useState(true);
   const [deafened, setDeafened] = useState(false);
@@ -141,6 +142,24 @@ export function useVoice(
       lastMeshReportRef.current = "";
     }
   }, [roomState.active, roomState.channel_id]);
+
+  const autoMuteRef = useRef(autoMuteOnLock);
+  autoMuteRef.current = autoMuteOnLock;
+  useEffect(() => {
+    const subscription = listen<{ reason: string }>("desktop://force-mute", ({ payload }) => {
+      if (payload.reason !== "session_lock" && payload.reason !== "system_suspend") return;
+      const engine = engineRef.current!;
+      if (!autoMuteRef.current || engine.isMuted()) return;
+      engine.setMuted(true);
+      setMuted(true);
+      onLog("info", "desktop", "Microphone auto-muted on system lock/sleep");
+    });
+    return () => { void subscription.then(off => off()); };
+  }, [onLog]);
+
+  useEffect(() => {
+    void invoke("cmd_sync_tray_state", { muted, inRoom: roomState.active }).catch(() => {});
+  }, [muted, roomState.active]);
 
   // Report voice_state (mic muted / deafened) to Host whenever changed in an active room
   useEffect(() => {

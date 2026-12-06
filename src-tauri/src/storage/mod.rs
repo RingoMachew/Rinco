@@ -65,6 +65,10 @@ pub struct AppSettings {
     pub output_volume: f32,
     #[serde(default = "default_true")]
     pub default_unmuted_on_join: bool,
+    #[serde(default = "default_true")]
+    pub minimize_to_tray_on_close: bool,
+    #[serde(default = "default_true")]
+    pub auto_mute_on_lock: bool,
     #[serde(default = "default_max_room_members")]
     pub max_room_members: usize,
     #[serde(default)]
@@ -113,6 +117,8 @@ impl Default for AppSettings {
             input_gain: 1.0,
             output_volume: 1.0,
             default_unmuted_on_join: true,
+            minimize_to_tray_on_close: true,
+            auto_mute_on_lock: true,
             max_room_members: 10,
             nickname: String::new(),
             strict_subnet_only: true,
@@ -301,6 +307,8 @@ mod tests {
             input_gain: 1.5,
             output_volume: 1.75,
             default_unmuted_on_join: false,
+            minimize_to_tray_on_close: false,
+            auto_mute_on_lock: false,
             max_room_members: 6,
             nickname: "  测试昵称  ".to_string(),
             strict_subnet_only: false,
@@ -321,6 +329,8 @@ mod tests {
         assert!((reloaded.input_gain - 1.5).abs() < f32::EPSILON);
         assert!((reloaded.output_volume - 1.75).abs() < f32::EPSILON);
         assert!(!reloaded.default_unmuted_on_join);
+        assert!(!reloaded.minimize_to_tray_on_close);
+        assert!(!reloaded.auto_mute_on_lock);
         assert_eq!(reloaded.max_room_members, 6);
         assert_eq!(reloaded.nickname, "测试昵称");
 
@@ -389,6 +399,8 @@ mod tests {
         assert!((loaded.input_gain - 1.0).abs() < f32::EPSILON);
         assert!((loaded.output_volume - 1.0).abs() < f32::EPSILON);
         assert!(loaded.default_unmuted_on_join);
+        assert!(loaded.minimize_to_tray_on_close);
+        assert!(loaded.auto_mute_on_lock);
         assert_eq!(loaded.max_room_members, 10);
         assert_eq!(loaded.nickname, "");
         assert!(loaded.strict_subnet_only);
