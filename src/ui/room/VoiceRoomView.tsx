@@ -38,6 +38,11 @@ interface VoiceRoomViewProps {
   peerVolumes: Record<string, number>;
   inputDevices: MediaDeviceInfo[];
   outputDevices: MediaDeviceInfo[];
+  inputGain: number;
+  outputVolume: number;
+  onRefreshDevices: () => void;
+  onChangeInputGain: (value: number) => void;
+  onChangeOutputVolume: (value: number) => void;
   selectedInputId: string | null;
   selectedOutputId: string | null;
   iceRestartState: IceRestartFeedback;
@@ -68,6 +73,11 @@ export function VoiceRoomView({
   peerVolumes,
   inputDevices,
   outputDevices,
+  inputGain,
+  outputVolume,
+  onChangeInputGain,
+  onChangeOutputVolume,
+  onRefreshDevices,
   selectedInputId,
   selectedOutputId,
   iceRestartState,
@@ -439,6 +449,11 @@ export function VoiceRoomView({
             muteShortcut={muteShortcut}
             inputDevices={inputDevices}
             outputDevices={outputDevices}
+            inputGain={inputGain}
+            outputVolume={outputVolume}
+            onRefreshDevices={onRefreshDevices}
+            onChangeInputGain={onChangeInputGain}
+            onChangeOutputVolume={onChangeOutputVolume}
             selectedInputId={selectedInputId}
             selectedOutputId={selectedOutputId}
             onToggleMute={onToggleMute}

@@ -1,5 +1,6 @@
 import { useState } from "react";
-import type { RecentRoom } from "../../session/types";
+import { ListenPortField, parseListenPort } from "../ListenPortField";
+import type { NetworkAdapterInfo, RecentRoom } from "../../session/types";
 import {
   IconEye,
   IconEyeOff,
@@ -13,8 +14,12 @@ import {
 interface QuickCallViewProps {
   busy: boolean;
   maxMembers: number;
+  adapters: NetworkAdapterInfo[];
+  selectedIp: string;
+  onSelectAdapter: (ip: string) => void;
+  onRefreshAdapters: () => void;
   onChangeMaxMembers: (n: number) => void;
-  onStartHost: (password: string) => Promise<void>;
+  onStartHost: (password: string, port: number) => Promise<void>;
   onJoinRoom: (inviteCode: string, password: string) => Promise<void>;
   recentRooms: RecentRoom[];
 }
@@ -35,11 +40,16 @@ const CAPACITY_OPTIONS = [2, 3, 4, 5, 6, 7, 8, 9, 10];
 export function QuickCallView({
   busy,
   maxMembers,
+  adapters,
+  selectedIp,
+  onSelectAdapter,
+  onRefreshAdapters,
   onChangeMaxMembers,
   onStartHost,
   onJoinRoom,
   recentRooms,
 }: QuickCallViewProps) {
+  const [port, setPort] = useState("0");
   const [hostPassword, setHostPassword] = useState("");
   const [showHostPwd, setShowHostPwd] = useState(false);
   const [inviteInput, setInviteInput] = useState("");
@@ -49,7 +59,7 @@ export function QuickCallView({
   const handleHostSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await onStartHost(hostPassword);
+      await onStartHost(hostPassword, parseListenPort(port));
       setHostPassword("");
     } catch {
       // error already surfaced by useSession
@@ -80,10 +90,11 @@ export function QuickCallView({
         </div>
       </header>
 
-      <div className="flex-1 overflow-y-auto px-6 py-8 flex flex-col items-center justify-center">
-        <div className="w-full max-w-3xl space-y-6">
+      <div className="flex-1 overflow-y-auto px-6 py-8 flex flex-col items-center">
+        <div className="my-auto w-full max-w-3xl space-y-6">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5 items-stretch">
             <form
+              noValidate
               onSubmit={handleHostSubmit}
               className="p-5 rounded-xl bg-surface border border-border-subtle flex flex-col justify-between gap-5"
             >
@@ -99,6 +110,19 @@ export function QuickCallView({
                 </div>
 
                 <div className="space-y-3">
+                  <div className="flex items-end gap-2">
+                    <label className="min-w-0 flex-1 space-y-1">
+                      <span className="text-[11px] font-medium text-fg-secondary">Listening Interface</span>
+                      <select value={selectedIp} onChange={(e) => onSelectAdapter(e.target.value)}
+                        className="w-full rounded-lg bg-elevated border border-border-subtle px-2 py-2 text-[12px] text-fg">
+                        {adapters.length === 0 && <option value="">No adapters</option>}
+                        {adapters.map((a) => <option key={a.ip} value={a.ip}>{a.name} · {a.ip}</option>)}
+                      </select>
+                    </label>
+                    <button type="button" onClick={onRefreshAdapters}
+                      className="rounded-lg border border-border-subtle px-2 py-2 text-[12px] hover:bg-elevated">Refresh</button>
+                  </div>
+                  <ListenPortField value={port} onChange={setPort} />
                   <label className="block space-y-1">
                     <span className="text-[11px] font-medium text-fg-secondary">
                       Password
@@ -266,6 +290,8 @@ export function QuickCallView({
                       <span className="text-[11px] text-fg-muted tabular-nums">
                         {formatRelativeTime(room.last_used_at)}
                       </span>
+                      <button type="button" disabled={busy} onClick={() => setInviteInput(room.invite_code)}
+                        className="rounded-md px-2 py-1 text-[11px] text-fg-secondary hover:bg-highest">Fill</button>
                       <button
                         type="button"
                         disabled={busy}

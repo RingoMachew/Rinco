@@ -17,6 +17,11 @@ interface VoiceDockProps {
   muteShortcut: string;
   inputDevices: MediaDeviceInfo[];
   outputDevices: MediaDeviceInfo[];
+  inputGain: number;
+  outputVolume: number;
+  onRefreshDevices: () => void;
+  onChangeInputGain: (value: number) => void;
+  onChangeOutputVolume: (value: number) => void;
   selectedInputId: string | null;
   selectedOutputId: string | null;
   onToggleMute: () => void;
@@ -34,6 +39,11 @@ export function VoiceDock({
   muteShortcut,
   inputDevices,
   outputDevices,
+  inputGain,
+  outputVolume,
+  onChangeInputGain,
+  onChangeOutputVolume,
+  onRefreshDevices,
   selectedInputId,
   selectedOutputId,
   onToggleMute,
@@ -135,6 +145,8 @@ export function VoiceDock({
             <span className="text-[12px] font-semibold text-fg">
               Quick Audio Devices
             </span>
+            <button type="button" onClick={onRefreshDevices}
+              className="ml-auto mr-2 text-[11px] text-fg-secondary hover:text-fg">Refresh Devices</button>
             <button
               type="button"
               onClick={() => setShowDeviceMenu(false)}
@@ -172,6 +184,16 @@ export function VoiceDock({
                 </option>
               ))}
             </select>
+          </label>
+          <label className="block space-y-1 text-[11px] text-fg-secondary">
+            <span className="flex justify-between">Mic Input Gain<span className="font-mono">{Math.round(inputGain * 100)}%</span></span>
+            <input type="range" min={0} max={2} step={0.05} value={inputGain}
+              onChange={(event) => onChangeInputGain(event.target.valueAsNumber)} className="w-full accent-accent" />
+          </label>
+          <label className="block space-y-1 text-[11px] text-fg-secondary">
+            <span className="flex justify-between">Master Output Volume<span className="font-mono">{Math.round(outputVolume * 100)}%</span></span>
+            <input type="range" min={0} max={2} step={0.05} value={outputVolume}
+              onChange={(event) => onChangeOutputVolume(event.target.valueAsNumber)} className="w-full accent-accent" />
           </label>
         </div>
       )}

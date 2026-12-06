@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
+import { ListenPortField, parseListenPort } from "../ListenPortField";
 import { IconClose, IconEye, IconEyeOff, IconHash, IconLock } from "../Icons";
 
 interface CreateChannelModalProps {
   open: boolean;
   busy: boolean;
   onClose: () => void;
-  onCreate: (name: string, password: string, startImmediately: boolean) => Promise<void>;
+  onCreate: (name: string, password: string, startImmediately: boolean, port: number) => Promise<void>;
 }
 
 export function CreateChannelModal({
@@ -15,12 +16,14 @@ export function CreateChannelModal({
   onCreate,
 }: CreateChannelModalProps) {
   const [name, setName] = useState("");
+  const [port, setPort] = useState("0");
   const [password, setPassword] = useState("");
   const [showPwd, setShowPwd] = useState(false);
   const [startImmediately, setStartImmediately] = useState(true);
 
   useEffect(() => {
     if (!open) {
+      setPort("0");
       setPassword("");
       setShowPwd(false);
     }
@@ -32,7 +35,7 @@ export function CreateChannelModal({
     e.preventDefault();
     const cleaned = name.trim().replace(/^#+/, "").slice(0, 28);
     if (!cleaned) return;
-    await onCreate(cleaned, password, startImmediately);
+    await onCreate(cleaned, password, startImmediately, parseListenPort(port));
     setName("");
     setPassword("");
     onClose();
@@ -41,6 +44,7 @@ export function CreateChannelModal({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
       <form
+        noValidate
         onSubmit={handleSubmit}
         className="w-full max-w-md rounded-xl bg-surface border border-border-strong shadow-2xl overflow-hidden"
       >
@@ -110,6 +114,8 @@ export function CreateChannelModal({
               </button>
             </div>
           </label>
+
+          <ListenPortField value={port} onChange={setPort} />
 
           <label className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg bg-elevated border border-border-subtle cursor-pointer">
             <div>

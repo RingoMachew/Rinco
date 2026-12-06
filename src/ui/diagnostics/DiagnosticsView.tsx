@@ -11,6 +11,7 @@ import { IconCheck, IconDownload, IconRefresh } from "../Icons";
 type InspectorTab = "logs" | "anomalies" | "candidates";
 
 interface DiagnosticsViewProps {
+  shortcutToggleCount: number;
   roomState: RoomStateSnapshot;
   stats: VoiceStatsSnapshot;
   logs: LogEvent[];
@@ -34,7 +35,26 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function CopyButton({ value, label }: { value: string; label: string }) {
+  const [feedback, setFeedback] = useState("");
+  return (
+    <button type="button" aria-label={label} className="shrink-0 rounded px-2 py-1 text-[11px] text-fg-secondary hover:bg-highest"
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(value);
+          setFeedback("Copied");
+        } catch {
+          setFeedback("Copy failed");
+        }
+      }}
+      onBlur={() => setFeedback("")}>
+      {feedback || label}
+    </button>
+  );
+}
+
 export function DiagnosticsView({
+  shortcutToggleCount,
   roomState,
   stats,
   logs,
@@ -163,6 +183,28 @@ export function DiagnosticsView({
       </header>
 
       <div className="flex-1 overflow-y-auto p-5 space-y-4">
+        <section className="rounded-xl border border-border-subtle bg-surface px-4 py-3">
+          <h2 className="text-[13px] font-semibold">Active Room &amp; TLS Identity</h2>
+          {roomState.active ? (
+            <dl className="mt-3 grid gap-3 text-[12px] sm:grid-cols-3">
+              {[
+                ["Channel ID", roomState.channel_id],
+                ["Host Instance", roomState.host_instance_id],
+                ["Listen Addr", roomState.listen_addr],
+                ["TLS Fingerprint (SHA-256)", roomState.fingerprint],
+                ["Invite Code", roomState.invite_code],
+              ].map(([label, value], index) => (
+                <div key={label} className={index >= 3 ? "sm:col-span-3" : "min-w-0"}>
+                  <dt className="text-[11px] text-fg-muted">{label}</dt>
+                  <dd className="flex items-center justify-between gap-2">
+                    <code className="select-text break-all">{value || "--"}</code>
+                    {index >= 3 && value && <CopyButton key={value} label={index === 3 ? "Copy Fingerprint" : "Copy Invite"} value={value} />}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          ) : <p className="mt-1 text-[12px] text-fg-muted">No active room</p>}
+        </section>
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           <div className="rounded-xl bg-surface border border-border-subtle p-3.5 space-y-1">
             <div className="text-[11px] text-fg-secondary">RTC Latency</div>
@@ -197,6 +239,11 @@ export function DiagnosticsView({
             <div className="font-mono text-[11px] text-fg-muted tabular-nums">
               ↑ {formatBytes(stats.bytesSent)} · ↓ {formatBytes(stats.bytesReceived)}
             </div>
+            <div className="font-mono text-[11px] text-fg-muted">
+              Last Δ: {monitorSummary.lastSample
+                ? `↑ ${formatBytes(monitorSummary.lastSample.bytes_sent_delta)} · ↓ ${formatBytes(monitorSummary.lastSample.bytes_received_delta)}`
+                : "--"}
+            </div>
           </div>
 
           <div className="rounded-xl bg-surface border border-border-subtle p-3.5 space-y-1">
@@ -213,6 +260,13 @@ export function DiagnosticsView({
                 ? `${monitorSummary.anomalyCount} anomalies detected`
                 : "No anomalies detected"}
             </div>
+            <div className="text-[11px] text-fg-secondary">Shortcut triggers: {shortcutToggleCount}</div>
+            {monitorSummary.logPath && (
+              <div className="flex min-w-0 items-center gap-1 text-[11px] text-fg-muted">
+                <span className="min-w-0 truncate font-mono" title={monitorSummary.logPath}>{monitorSummary.logPath}</span>
+                <CopyButton key={monitorSummary.logPath} label="Copy Path" value={monitorSummary.logPath} />
+              </div>
+            )}
           </div>
         </div>
 

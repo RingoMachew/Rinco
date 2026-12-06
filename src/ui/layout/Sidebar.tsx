@@ -6,6 +6,7 @@ import {
   IconHash,
   IconPalette,
   IconPlus,
+  IconRefresh,
   IconSettings,
 } from "../Icons";
 import { THEME_OPTIONS, type RincoThemeId } from "../theme";
@@ -20,6 +21,7 @@ export interface LocalChannelItem {
   name: string;
   lastHostIp: string;
   lastPort: number;
+  listenPort?: number;
   inviteCode?: string;
 }
 
@@ -28,6 +30,7 @@ interface SidebarProps {
   onSelectView: (view: ActiveNavView) => void;
   adapters: NetworkAdapterInfo[];
   selectedIp: string;
+  onRefreshAdapters: () => void;
   roomState: RoomStateSnapshot;
   channels: LocalChannelItem[];
   onOpenCreateChannel: () => void;
@@ -45,6 +48,7 @@ export function Sidebar({
   onSelectView,
   adapters,
   selectedIp,
+  onRefreshAdapters,
   roomState,
   channels,
   onOpenCreateChannel,
@@ -88,9 +92,7 @@ export function Sidebar({
         <div className="px-4 pt-4 pb-3 border-b border-border-subtle space-y-2.5">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <span className="w-5 h-5 rounded-full border-2 border-accent-ring rinco-ring-glow inline-flex items-center justify-center">
-                <span className="w-1.5 h-1.5 rounded-full bg-accent-ring" />
-              </span>
+              <img src="/rinco-icon.png" alt="Rinco" className="w-6 h-6 rounded-md object-cover" />
               <span className="text-[15px] font-semibold tracking-tight text-fg">
                 Rinco
               </span>
@@ -103,6 +105,7 @@ export function Sidebar({
             )}
           </div>
 
+          <div className="flex items-center gap-1">
           <div
             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-elevated border border-border-subtle text-[11px] text-fg-secondary w-full truncate"
             title={
@@ -121,6 +124,11 @@ export function Sidebar({
                 ? `${activeAdapter.is_radmin ? "Radmin" : "LAN"} · ${activeAdapter.ip}`
                 : "No adapter"}
             </span>
+          </div>
+          <button type="button" onClick={onRefreshAdapters} title="Refresh adapters"
+            aria-label="Refresh adapters" className="shrink-0 rounded p-1.5 text-fg-muted hover:bg-elevated hover:text-fg">
+            <IconRefresh size={14} />
+          </button>
           </div>
         </div>
 

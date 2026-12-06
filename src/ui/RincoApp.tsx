@@ -110,6 +110,7 @@ export function RincoApp() {
     muted,
     deafened,
     peerVolumes,
+    shortcutToggleCount,
     inputDevices,
     outputDevices,
     inputDeviceLost,
@@ -237,14 +238,14 @@ export function RincoApp() {
     }
   };
 
-  const handleStartQuickHost = async (password: string) => {
+  const handleStartQuickHost = async (password: string, port: number) => {
     if (!selectedIp) {
       setError("No available network adapter found. Please check Radmin VPN or Settings.");
       return;
     }
     await startHost(
       selectedIp,
-      0,
+      port,
       settings.cert_mode,
       "ephemeral",
       settings.max_room_members,
@@ -272,6 +273,7 @@ export function RincoApp() {
     name: string,
     password: string,
     startImmediately: boolean,
+    port: number,
   ) => {
     if (startImmediately) {
       if (!selectedIp) {
@@ -280,7 +282,7 @@ export function RincoApp() {
       }
       const snap = await startHost(
         selectedIp,
-        0,
+        port,
         settings.cert_mode,
         "persistent",
         settings.max_room_members,
@@ -291,6 +293,7 @@ export function RincoApp() {
       const item: LocalChannelItem = {
         channelId: snap.channel_id,
         name,
+        listenPort: port,
         lastHostIp: selectedIp,
         lastPort: parsePortFromListenAddr(snap.listen_addr),
         inviteCode: snap.invite_code ?? undefined,
@@ -307,6 +310,7 @@ export function RincoApp() {
       const item: LocalChannelItem = {
         channelId: id,
         name,
+        listenPort: port,
         lastHostIp: selectedIp || "",
         lastPort: 0,
       };
@@ -327,7 +331,7 @@ export function RincoApp() {
     }
     const snap = await startHost(
       selectedIp,
-      0,
+      channel.listenPort ?? 0,
       settings.cert_mode,
       "persistent",
       settings.max_room_members,
@@ -432,6 +436,7 @@ export function RincoApp() {
         onSelectView={setActiveView}
         adapters={adapters}
         selectedIp={selectedIp}
+        onRefreshAdapters={refreshAdapters}
         roomState={roomState}
         channels={mergedChannels}
         onOpenCreateChannel={() => setCreateChannelOpen(true)}
@@ -520,6 +525,7 @@ export function RincoApp() {
         <div className="flex-1 min-h-0">
           {activeView.kind === "diagnostics" ? (
             <DiagnosticsView
+              shortcutToggleCount={shortcutToggleCount}
               roomState={roomState}
               stats={stats}
               logs={logs}
@@ -549,6 +555,11 @@ export function RincoApp() {
               peerVolumes={peerVolumes}
               inputDevices={inputDevices}
               outputDevices={outputDevices}
+              inputGain={settings.input_gain}
+              outputVolume={settings.output_volume}
+              onRefreshDevices={refreshDevices}
+              onChangeInputGain={(value) => void updateSettings({ input_gain: changeInputGain(value) })}
+              onChangeOutputVolume={(value) => void updateSettings({ output_volume: changeOutputVolume(value) })}
               selectedInputId={settings.input_device_id}
               selectedOutputId={settings.output_device_id}
               iceRestartState={iceRestartState}
@@ -586,6 +597,10 @@ export function RincoApp() {
             />
           ) : (
             <QuickCallView
+              adapters={adapters}
+              selectedIp={selectedIp}
+              onRefreshAdapters={refreshAdapters}
+              onSelectAdapter={(ip) => void updateSettings({ preferred_interface_ip: ip })}
               busy={busy}
               maxMembers={settings.max_room_members}
               onChangeMaxMembers={(n) => {
@@ -603,6 +618,7 @@ export function RincoApp() {
       </main>
 
       <SettingsModal
+        shortcutToggleCount={shortcutToggleCount}
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         settings={settings}

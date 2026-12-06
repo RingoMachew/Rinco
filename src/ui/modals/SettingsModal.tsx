@@ -25,6 +25,7 @@ interface SettingsModalProps {
   themeId: RincoThemeId;
   onSelectTheme: (id: RincoThemeId) => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => Promise<AppSettings>;
+  shortcutToggleCount: number;
   onApplyShortcut: (shortcut: string) => Promise<string>;
   onChangeInputDevice: (id: string | null) => Promise<void>;
   onChangeOutputDevice: (id: string | null) => Promise<void>;
@@ -44,6 +45,7 @@ export function SettingsModal({
   themeId,
   onSelectTheme,
   onUpdateSettings,
+  shortcutToggleCount,
   onApplyShortcut,
   onChangeInputDevice,
   onChangeOutputDevice,
@@ -358,6 +360,7 @@ export function SettingsModal({
                       Apply
                     </button>
                   </div>
+                  <p className="text-[11px] text-fg-muted">Triggered: {shortcutToggleCount} times</p>
                   {shortcutFeedback && (
                     <div
                       className={`px-3 py-2 rounded-lg text-[11px] font-mono border ${
