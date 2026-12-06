@@ -102,10 +102,10 @@
 - 设备拔出不漏音、不自动切外放。
 
 ### 阶段 1 → 阶段 2 交接准备（Director + GPT 编码协作基建）
-- [ ] **Git 版本库初始化与封板 Tag**：创建 `.gitignore`、初始化 Git 仓库并提交阶段 1 稳定基线（打 `v0.2.0-stage1` Tag），支持 Director 通过 `git diff` 审查 GPT 改动并随时回滚。
+- [x] **Git 版本库初始化与封板 Tag**：已完成 `.gitignore`、Git 仓库初始化并推送阶段 1 基线与封板文档至 `Rinco`（`main`），并打上 `v0.2.0-stage1` 封板 Tag。
 - [x] **代码模块化瘦身**：已完成 `room/mod.rs` 拆分为 `protocol.rs / auth.rs / host.rs / client.rs`、`webrtc.ts` 拆分为 `audioPipeline.ts / peerSession.ts / voiceEngine.ts / mediaPath.ts`，前端拆分为 `layout/home/room/diagnostics/modals` 独立目录与小组件，大幅提升后续 GPT 编码准确率。
-- [ ] **编写项目宪章（`AGENTS.md` / `_ref_plan/CODER_HANDBOOK.md`）**：沉淀架构图、6 条不可违背工程红线、模块边界与交付自检命令，供 GPT 每次开工前加载。
-- [ ] **冻结阶段 1 契约快照（`docs/DECISIONS.md`）**：固化全部 WSS 信令消息、Tauri IPC 命令与事件、`lv2:` 二进制格式及存储数据结构。
+- [x] **编写项目宪章（`AGENTS.md`）**：已在根目录沉淀模块目录图、6 条不可违背工程红线、三大 V2 架构伏笔保护、UI/模块化规范与交付门禁命令，供后续 GPT Coder 开工加载。
+- [x] **冻结阶段 1 契约快照（`docs/DECISIONS.md`）**：已在第 5 节固化全部 WSS 信令协议与错误码、`lv2:` 49 字节格式、15 个 Tauri IPC 命令与 6 个事件、16 个 `AppSettings` 字段及 `evaluateMediaPath` 五态契约，并同步归档 `docs/PROGRESS.md` 与 `docs/TESTING.md`。
 
 ---
 
@@ -198,4 +198,5 @@
 | **2026-12-06** | 完成真机 P0 热修与 `/code-review` 尾项清零验收：修复 Windows `Adapter::prefixes()` 误选 `/32` 主机前缀导致跨机全拒（`extract_ipv4_prefix_len` 仅取 `1..=31` 合法网络前缀）；修复拔出输出设备恢复后 `remoteAudio.volume` 卡死在 `0`（B1）、选系统默认未调用 `setSinkId("")`（B2）、Answer 路径 Opus SDP Munge 改为单次设置（W1）及表单异常捕获（N1）；`npm test` 11/11、`npm run build`、`cargo test --offline` 26/26 全绿。 |
 | **2026-12-06** | 真机复测跑通新 UI + 密码 + 子网校验 + 正常低延迟语音通话（48ms）；同时实证 2 条真机经验：① 运行期间中途开关代理（TUN 网卡变更）会导致 WebView2 媒体栈状态僵死，重启客户端即恢复（后续纳入使用指引/网卡变更提示）；② `Path Unverified` 在正常通话下（可能因 mDNS `.local` 或 IPv6 候选）默认常驻展开黄条略显干扰，且未区分“未建连”与“已建连未验证”，列为体验微调项。 |
 | **2026-12-06** | 完成 **Media Path 五态细分与黄条 UX 收口验收通过**：`mediaPath.ts` 新增 `connecting` 状态区分建连前/后，并在 `detail` 中透出真实 `localAddress -> remoteAddress` 与 mDNS 隐私保护提示；`VoiceRoomView.tsx` 移除常驻黄色横幅，改为点击顶栏路径徽标按需展开/收起；`npm test` 11/11、`npm run build`、`cargo test --offline` 26/26 全绿。 |
+| **2026-12-06** | 清理 `.gitignore`（忽略 `_ref_ui_structure/` 与 `source-code.zip`）并推送阶段 1 基线至 `Rinco`（`2fbb7cc`）；完成 **WP-1E 阶段 1 封板文档与交接基建验收通过**：新增根目录 `AGENTS.md`，更新 `docs/DECISIONS.md` 第 5 节契约冻结快照、`docs/PROGRESS.md` 与 `docs/TESTING.md`，业务代码零改动、全量测试与构建绿灯。 |
 | **2026-12-05** | 纳入长期规划：在 V1.0 封板后的演进路线中新增「模式 A：WebRTC 原生穿透（轻量公网信令中继 + 可配置 STUN/TURN）」，与模式 0 并存并为 V1.5 移动端提供跨外网基础。 |
