@@ -1,7 +1,5 @@
-import { DebugPage } from "./ui/DebugPage";
+import { RincoApp } from "./ui/RincoApp";
 
-export function App() {
-  return <DebugPage />;
+export default function App() {
+  return <RincoApp />;
 }
-
-export default App;

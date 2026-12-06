@@ -23,6 +23,11 @@ export interface AppSettings {
   max_room_members: number;
   nickname: string;
   strict_subnet_only: boolean;
+  echo_cancellation: boolean;
+  noise_suppression: boolean;
+  auto_gain_control: boolean;
+  opus_low_latency: boolean;
+  playout_delay_ms: number;
 }
 
 export type IceRestartStatus = "idle" | "restarting" | "succeeded" | "failed";

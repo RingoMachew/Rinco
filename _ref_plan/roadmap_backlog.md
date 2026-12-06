@@ -4,7 +4,7 @@
 > **维护规则（必读）**：**后续每一次会话启动前都应先阅读本文件**；每完成一个补丁、工作包、真机验收或新增需求决策后，必须同步更新本文件中的状态、验收证据与变更日志。
 
 **最后更新日期**：2026-12-06  
-**当前阶段**：阶段 1 — 基础语音闭环（**WP-1C 全部 3 步验收通过** → 下一步签发阶段 1 收官棒 **WP-1D**：正式三页面 UI 美化、`webrtc.ts` 拆分、低延迟调优与设备保护）
+**当前阶段**：阶段 1 — 基础语音闭环（**全部开发工作包 WP-1A ~ WP-1D.2 验收通过** → 进入阶段 1 真机联测验收、文档冻结、`AGENTS.md` 编写与 `v0.2.0-stage1` 封板，随后转交 GPT 执行阶段 2 编码）
 
 ---
 
@@ -84,13 +84,16 @@
 - [x] **跨平台代码隔离伏笔**：`Cargo.toml` 已将 `ipconfig` 移至 `cfg(windows)`、`tauri-plugin-global-shortcut` 移至 `cfg(not(any(android, ios)))`；`network/mod.rs`、`desktop/mod.rs`、`lib.rs` 均完成条件编译封装；核查 `room/`、`security/`、`storage/` 对 Windows 专用 API 零直接引用。
 - **检查验证记录**：`npm test` 6/6 通过、`npm run build` 通过、`cargo test --offline` **24/24 通过**（新增 3 个子网判定与准入拦截测试）。
 
-### WP-1D（第 4 棒）：正式三页面 UI 美化、低延迟调优与设备保护
-- [ ] **正式产品 UI 与布局重构（响应用户美化需求 #12）**：淘汰阶段 0 临时单页调试台，正式拆分为风格统一、层次清晰的暗色三页面：
-  1. **首页**：快速建房、粘贴/解析邀请码入房、昵称与密码输入、最近房间列表；
-  2. **语音房间页**：成员卡片（昵称、说话绿圈/实时波形、单人音量滑块、网络状态徽标）、底部统一音控栏（开闭麦、听筒静音、设备快捷切换、离开房间）、折叠式诊断抽屉；
-  3. **设置页**：输入/输出设备与音量、3A 音频处理开关、低延迟模式、快捷键设置、证书模式管理、日志与诊断导出。
-- [ ] **低延迟音频深度调优（持续压低 0.2–0.3s 延迟）**：Opus 低延迟 SDP 调优（如 `minptime=10;useinbandfec=1;stereo=0`）、可调 `playoutDelayHint`、3A（AEC/NS/AGC）独立开关。
-- [ ] **设备热插拔保护与快捷键回滚**：麦克风拔出自动锁定静音；输出设备拔出暂停播放并弹窗选新设备（防止自动切至外放）；全局快捷键注册冲突时**回滚保留原快捷键**；实现媒体路径软警告 UI（已验证 Radmin / 无法确认 / 网络已变更）。
+### WP-1D（第 4 棒 — 拆分为 WP-1D.1 内核与 WP-1D.2 正式 UI 接入）：`webrtc.ts` 拆分、低延迟调优、设备保护与 Stitch UI 底座接入
+- **WP-1D.1（音频内核瘦身与保护 — 已验收通过）**：
+  - [x] 已将千行 `src/voice/webrtc.ts` 拆分为 `audioPipeline.ts`（242 行）、`peerSession.ts`（554 行）、`voiceEngine.ts`（516 行）、`mediaPath.ts`（98 行）及 13 行门面 `webrtc.ts`；
+  - [x] 已落地 Opus 低延迟 SDP 调优（`mungeOpusLowLatencySdp`）、可调 `playout_delay_ms`（0–200ms 默认 20ms）、3A（AEC/NS/AGC）独立开关并持久化至 `AppSettings`（向下兼容旧配置，3A 变更平滑 `replaceTrack` 不重建连接）；
+  - [x] 已落地麦克风拔出自动锁定静音（`inputDeviceLost`）、输出设备拔出暂停播放防切外放（`outputDeviceLost` + `resolveOutputDeviceLoss`）、全局快捷键注册冲突自动回滚保留原键、媒体路径四态软警告计算（`evaluateMediaPath`）。
+  - **检查验证记录**：`npm test` **10/10 通过**、`npm run build` 通过、`cargo test --offline` **25/25 通过**。
+- **WP-1D.2（接入 `_ref_ui/` 正式 UI 底座并按扩展架构重构 — 已验收通过）**：
+  - [x] 已接入 4 主题 CSS 变量系统（`midnight`/`paper`/`cyber`/`arcane`）、零依赖 SVG 图标与双模式布局，淘汰旧 `DebugPage.tsx`；按可扩展子目录拆分为 `layout/`、`home/`、`room/`（含独立 `VoiceDock.tsx`）、`diagnostics/`、`modals/`（含独立 `OutputDeviceLostModal.tsx`）；
+  - [x] 全部 6 项审计缺口与 WP-1D.1 能力均已挂载：`networkStatus` + `navigator.onLine` 断网横幅及 `alertFingerprint` 自动重置、房内动态改人数（2–10 含奇数）、清除 `"Ringo"`/`24680`/`lv1:` 硬编码、密码显隐按钮、`evaluateMediaPath` 四态软警告徽标、`SettingsModal` 3A/Opus/Playout Delay 与快捷键回滚提示、`OutputDeviceLostModal` 防切外放弹窗。
+  - **检查验证记录**：`npm test` **10/10 通过**、`npm run build` 通过、`cargo test --offline` **25/25 通过**，`"Ringo"|24680|DebugPage` 扫描 0 残留。
 
 ### 阶段 1 强制验收门槛
 - 至少 **3–4 台独立电脑** 经 Radmin VPN 稳定完成 **1 小时实际游戏开黑**；
@@ -100,7 +103,7 @@
 
 ### 阶段 1 → 阶段 2 交接准备（Director + GPT 编码协作基建）
 - [ ] **Git 版本库初始化与封板 Tag**：创建 `.gitignore`、初始化 Git 仓库并提交阶段 1 稳定基线（打 `v0.2.0-stage1` Tag），支持 Director 通过 `git diff` 审查 GPT 改动并随时回滚。
-- [ ] **代码模块化瘦身**：在 WP-1C/1D 期间将已超 1300 行的 `room/mod.rs` 拆分为 `protocol.rs / auth.rs / host.rs / client.rs`，前端拆分为独立三页面与小组件，单文件控在 200–400 行内以提升 GPT 编码准确率。
+- [x] **代码模块化瘦身**：已完成 `room/mod.rs` 拆分为 `protocol.rs / auth.rs / host.rs / client.rs`、`webrtc.ts` 拆分为 `audioPipeline.ts / peerSession.ts / voiceEngine.ts / mediaPath.ts`，前端拆分为 `layout/home/room/diagnostics/modals` 独立目录与小组件，大幅提升后续 GPT 编码准确率。
 - [ ] **编写项目宪章（`AGENTS.md` / `_ref_plan/CODER_HANDBOOK.md`）**：沉淀架构图、6 条不可违背工程红线、模块边界与交付自检命令，供 GPT 每次开工前加载。
 - [ ] **冻结阶段 1 契约快照（`docs/DECISIONS.md`）**：固化全部 WSS 信令消息、Tauri IPC 命令与事件、`lv2:` 二进制格式及存储数据结构。
 
@@ -189,4 +192,10 @@
 | **2026-12-06** | 完成 WP-1C.1 项目检查与验收：`room/` 已拆分为 `mod.rs / protocol.rs / host.rs / client.rs`，B1–B4 与 W1–W4 全部验证清零，`npm test` (6/6)、`cargo test --offline` (13/13) 与 `npm run build` 全绿；记录 2 处微小边角项顺延至 WP-1C.2 封口。 |
 | **2026-12-06** | 初始化本地 Git（`main` 分支）并绑定 GitHub 远程 `origin`（`Rinco.git`）；完成 **WP-1C.2 验收通过**：新增 `room/auth.rs`（Argon2id + `Semaphore(2)` + 单 IP 指数退避）、5s 未认证超时、128 KiB WS 上限、W5 日志脱敏与 WP-1C.1 遗留 2 项 Nit 全部封口，`cargo test --offline` 21/21、`npm test` 6/6、`npm run build` 全绿。 |
 | **2026-12-06** | 完成 **WP-1C.3 验收通过**（WP-1C 三步全部收官）：Host IPv4 子网准入校验（`strict_subnet_only` 默认开启）与跨平台条件编译隔离（`ipconfig` / `global-shortcut` 隔离，核心三模块 0 处 Windows 专用 API 依赖）全部落地，`cargo test --offline` 24/24、`npm test` 6/6、`npm run build` 全绿。 |
+| **2026-12-06** | 完成本地首次提交并推送至 `https://github.com/RingoMachew/Rinco.git`（`main` `0b96aa9`）；评审用户提供的 Stitch/Gemini `rinco-ui-kit.zip`（零依赖 Tailwind v4 + 4 主题 + 已对接现有 4 个 Hook），记录 6 项接入前需补齐缺口并将 WP-1D 正式拆分为 WP-1D.1（音频内核与保护）与 WP-1D.2（UI 底座接入与扩展结构化）。 |
+| **2026-12-06** | 完成 **WP-1D.1 验收通过**：`webrtc.ts` 拆分为 `audioPipeline.ts / peerSession.ts / voiceEngine.ts / mediaPath.ts` + 13 行门面，落地 Opus 低延迟 SDP、3A 开关、麦克风/输出设备热插拔保护、快捷键冲突回滚与媒体路径四态评估；`npm test` 10/10、`npm run build`、`cargo test --offline` 25/25 全绿。 |
+| **2026-12-06** | 完成 **WP-1D.2 验收通过**（阶段 1 全部开发包代码收官）：接入 `_ref_ui/` 正式 UI 底座并按 `layout/home/room/diagnostics/modals` 拆分子目录，淘汰 `DebugPage.tsx`，补齐全部 6 项缺口并挂载 3A/低延迟/媒体路径四态/设备拔出防切外放弹窗；`npm test` 10/10、`npm run build`、`cargo test --offline` 25/25 全绿。 |
+| **2026-12-06** | 完成真机 P0 热修与 `/code-review` 尾项清零验收：修复 Windows `Adapter::prefixes()` 误选 `/32` 主机前缀导致跨机全拒（`extract_ipv4_prefix_len` 仅取 `1..=31` 合法网络前缀）；修复拔出输出设备恢复后 `remoteAudio.volume` 卡死在 `0`（B1）、选系统默认未调用 `setSinkId("")`（B2）、Answer 路径 Opus SDP Munge 改为单次设置（W1）及表单异常捕获（N1）；`npm test` 11/11、`npm run build`、`cargo test --offline` 26/26 全绿。 |
+| **2026-12-06** | 真机复测跑通新 UI + 密码 + 子网校验 + 正常低延迟语音通话（48ms）；同时实证 2 条真机经验：① 运行期间中途开关代理（TUN 网卡变更）会导致 WebView2 媒体栈状态僵死，重启客户端即恢复（后续纳入使用指引/网卡变更提示）；② `Path Unverified` 在正常通话下（可能因 mDNS `.local` 或 IPv6 候选）默认常驻展开黄条略显干扰，且未区分“未建连”与“已建连未验证”，列为体验微调项。 |
+| **2026-12-06** | 完成 **Media Path 五态细分与黄条 UX 收口验收通过**：`mediaPath.ts` 新增 `connecting` 状态区分建连前/后，并在 `detail` 中透出真实 `localAddress -> remoteAddress` 与 mDNS 隐私保护提示；`VoiceRoomView.tsx` 移除常驻黄色横幅，改为点击顶栏路径徽标按需展开/收起；`npm test` 11/11、`npm run build`、`cargo test --offline` 26/26 全绿。 |
 | **2026-12-05** | 纳入长期规划：在 V1.0 封板后的演进路线中新增「模式 A：WebRTC 原生穿透（轻量公网信令中继 + 可配置 STUN/TURN）」，与模式 0 并存并为 V1.5 移动端提供跨外网基础。 |

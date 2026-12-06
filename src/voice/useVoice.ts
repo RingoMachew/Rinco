@@ -25,6 +25,14 @@ const IDLE_STATS: VoiceStatsSnapshot = {
   peerStats: [],
 };
 
+export interface VoiceAudioOptions {
+  echoCancellation: boolean;
+  noiseSuppression: boolean;
+  autoGainControl: boolean;
+  opusLowLatency: boolean;
+  playoutDelayMs: number;
+}
+
 export function useVoice(
   roomState: RoomStateSnapshot,
   inputDeviceId: string | null,
@@ -33,6 +41,7 @@ export function useVoice(
   outputVolume: number,
   defaultUnmutedOnJoin: boolean,
   onLog: (level: LogEvent["level"], source: string, message: string) => void,
+  audioOptions?: VoiceAudioOptions,
 ) {
   const [muted, setMuted] = useState(true);
   const [deafened, setDeafened] = useState(false);
@@ -40,6 +49,8 @@ export function useVoice(
   const [shortcutToggleCount, setShortcutToggleCount] = useState(0);
   const [inputDevices, setInputDevices] = useState<MediaDeviceInfo[]>([]);
   const [outputDevices, setOutputDevices] = useState<MediaDeviceInfo[]>([]);
+  const [inputDeviceLost, setInputDeviceLost] = useState(false);
+  const [outputDeviceLost, setOutputDeviceLost] = useState(false);
   const [stats, setStats] = useState<VoiceStatsSnapshot>(IDLE_STATS);
   const [iceRestartState, setIceRestartState] = useState<IceRestartFeedback>({
     status: "idle",
@@ -52,6 +63,15 @@ export function useVoice(
       onLog,
       onStats: setStats,
       onIceRestartState: setIceRestartState,
+      onInputDeviceLost: (lost) => {
+        setInputDeviceLost(lost);
+        if (lost) {
+          setMuted(true);
+        }
+      },
+      onOutputDeviceLost: (lost) => {
+        setOutputDeviceLost(lost);
+      },
     });
   }
 
@@ -60,6 +80,7 @@ export function useVoice(
       const devices = await navigator.mediaDevices.enumerateDevices();
       setInputDevices(devices.filter((d) => d.kind === "audioinput"));
       setOutputDevices(devices.filter((d) => d.kind === "audiooutput"));
+      engineRef.current?.handleDevicesChanged(devices);
     } catch (err) {
       onLog("warn", "voice", `枚举音频设备失败: ${String(err)}`);
     }
@@ -261,6 +282,27 @@ export function useVoice(
     engineRef.current?.setOutputVolume(outputVolume);
   }, [outputVolume]);
 
+  useEffect(() => {
+    if (!audioOptions) return;
+    engineRef.current?.setOpusLowLatency(audioOptions.opusLowLatency);
+    engineRef.current?.setPlayoutDelayMs(audioOptions.playoutDelayMs);
+    void engineRef.current?.setAudioProcessingOptions({
+      echoCancellation: audioOptions.echoCancellation,
+      noiseSuppression: audioOptions.noiseSuppression,
+      autoGainControl: audioOptions.autoGainControl,
+    });
+  }, [
+    audioOptions?.echoCancellation,
+    audioOptions?.noiseSuppression,
+    audioOptions?.autoGainControl,
+    audioOptions?.opusLowLatency,
+    audioOptions?.playoutDelayMs,
+  ]);
+
+  const resolveOutputDeviceLoss = useCallback(async (newDeviceId: string | null) => {
+    await engineRef.current?.resolveOutputDeviceLoss(newDeviceId);
+  }, []);
+
   const changeInputGain = useCallback((gain: number) => {
     return engineRef.current?.setInputGain(gain) ?? gain;
   }, []);
@@ -280,6 +322,8 @@ export function useVoice(
     shortcutToggleCount,
     inputDevices,
     outputDevices,
+    inputDeviceLost,
+    outputDeviceLost,
     stats,
     iceRestartState,
     sampleInputAmplitude,
@@ -290,6 +334,7 @@ export function useVoice(
     setPeerVolume,
     changeInputDevice,
     changeOutputDevice,
+    resolveOutputDeviceLoss,
     changeInputGain,
     changeOutputVolume,
     restartIce,

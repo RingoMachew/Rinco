@@ -49,9 +49,30 @@ pub fn is_same_ipv4_subnet(host_ip: Ipv4Addr, prefix_len: u8, remote_ip: Ipv4Add
     (u32::from(host_ip) & mask) == (u32::from(remote_ip) & mask)
 }
 
+/// Extracts the longest matching IPv4 network prefix length (`1..=31`) for `host_v4`
+/// from Windows `Adapter::prefixes()`, ignoring `/32` host/broadcast routes and `/0`.
+pub fn extract_ipv4_prefix_len(host_v4: Ipv4Addr, prefixes: &[(IpAddr, u32)]) -> Option<u8> {
+    prefixes
+        .iter()
+        .filter_map(|(prefix_ip, plen)| match prefix_ip {
+            IpAddr::V4(p_v4) if (1..=31).contains(plen) => {
+                let plen_u8 = *plen as u8;
+                let mask = !0u32 << (32 - plen_u8);
+                let is_network_prefix = (u32::from(*p_v4) & !mask) == 0;
+                if is_network_prefix && is_same_ipv4_subnet(host_v4, plen_u8, *p_v4) {
+                    Some(plen_u8)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        })
+        .max()
+}
+
 #[cfg(target_os = "windows")]
 mod platform {
-    use super::{is_radmin_adapter, is_same_ipv4_subnet, NetworkAdapterInfo};
+    use super::{extract_ipv4_prefix_len, is_radmin_adapter, NetworkAdapterInfo};
     use ipconfig::OperStatus;
     use std::net::IpAddr;
 
@@ -77,20 +98,7 @@ mod platform {
                     if octets[0] == 169 && octets[1] == 254 {
                         continue;
                     }
-                    let prefix_len = prefixes
-                        .iter()
-                        .filter_map(|(prefix_ip, plen)| match prefix_ip {
-                            IpAddr::V4(p_v4) if (1..=32).contains(plen) => {
-                                let plen_u8 = *plen as u8;
-                                if is_same_ipv4_subnet(*v4, plen_u8, *p_v4) {
-                                    Some(plen_u8)
-                                } else {
-                                    None
-                                }
-                            }
-                            _ => None,
-                        })
-                        .max();
+                    let prefix_len = extract_ipv4_prefix_len(*v4, prefixes);
                     let is_loopback = v4.is_loopback();
                     result.push(NetworkAdapterInfo {
                         name: name.clone(),
@@ -355,5 +363,34 @@ mod tests {
         assert_eq!(normalize_ipv4(mapped), Some(Ipv4Addr::new(26, 10, 0, 2)));
         let pure_v6: IpAddr = "2001:db8::1".parse().unwrap();
         assert_eq!(normalize_ipv4(pure_v6), None);
+    }
+
+    #[test]
+    fn extract_ipv4_prefix_len_ignores_host_32_and_broadcast_prefixes() {
+        // Real Windows Radmin VPN prefix table includes /8 network, /32 host, /32 broadcast
+        let radmin_ip = Ipv4Addr::new(26, 1, 2, 3);
+        let radmin_prefixes = vec![
+            (IpAddr::V4(Ipv4Addr::new(26, 0, 0, 0)), 8),
+            (IpAddr::V4(Ipv4Addr::new(26, 1, 2, 3)), 32),
+            (IpAddr::V4(Ipv4Addr::new(26, 255, 255, 255)), 32),
+            (IpAddr::V4(Ipv4Addr::new(0, 0, 0, 0)), 0),
+        ];
+        assert_eq!(extract_ipv4_prefix_len(radmin_ip, &radmin_prefixes), Some(8));
+
+        // Real Windows LAN prefix table includes /24 network + /32 host + /32 broadcast
+        let lan_ip = Ipv4Addr::new(192, 168, 1, 42);
+        let lan_prefixes = vec![
+            (IpAddr::V4(Ipv4Addr::new(192, 168, 1, 0)), 24),
+            (IpAddr::V4(Ipv4Addr::new(192, 168, 1, 42)), 32),
+            (IpAddr::V4(Ipv4Addr::new(192, 168, 1, 255)), 32),
+        ];
+        assert_eq!(extract_ipv4_prefix_len(lan_ip, &lan_prefixes), Some(24));
+
+        // Non-network-aligned IP with <32 prefix is rejected
+        let invalid_prefixes = vec![
+            (IpAddr::V4(Ipv4Addr::new(26, 1, 2, 3)), 16),
+            (IpAddr::V4(Ipv4Addr::new(26, 1, 2, 3)), 32),
+        ];
+        assert_eq!(extract_ipv4_prefix_len(radmin_ip, &invalid_prefixes), None);
     }
 }

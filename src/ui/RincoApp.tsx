@@ -1,0 +1,641 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { toFriendlyError } from "../session/errorTranslator";
+import { useSession } from "../session/useSession";
+import { useSettings } from "../settings/useSettings";
+import { useCallMonitor } from "../voice/useCallMonitor";
+import { useVoice } from "../voice/useVoice";
+import { DiagnosticsView } from "./diagnostics/DiagnosticsView";
+import { DormantChannelView } from "./home/DormantChannelView";
+import { QuickCallView } from "./home/QuickCallView";
+import { IconAlert, IconClose, IconRefresh } from "./Icons";
+import {
+  Sidebar,
+  type ActiveNavView,
+  type LocalChannelItem,
+} from "./layout/Sidebar";
+import { CreateChannelModal } from "./modals/CreateChannelModal";
+import { OutputDeviceLostModal } from "./modals/OutputDeviceLostModal";
+import { SettingsModal } from "./modals/SettingsModal";
+import { VoiceRoomView } from "./room/VoiceRoomView";
+import {
+  applyTheme,
+  getThemeOption,
+  loadSavedTheme,
+  THEME_OPTIONS,
+  type RincoThemeId,
+} from "./theme";
+
+const CHANNELS_STORAGE_KEY = "rinco.local_channels.v1";
+
+function loadLocalChannels(): LocalChannelItem[] {
+  try {
+    const raw = window.localStorage.getItem(CHANNELS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) return parsed;
+  } catch {
+    // ignore storage errors
+  }
+  return [];
+}
+
+function saveLocalChannels(list: LocalChannelItem[]): void {
+  try {
+    window.localStorage.setItem(CHANNELS_STORAGE_KEY, JSON.stringify(list));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function parsePortFromListenAddr(listenAddr: string | null | undefined): number {
+  if (!listenAddr) return 0;
+  const idx = listenAddr.lastIndexOf(":");
+  if (idx < 0) return 0;
+  const port = Number.parseInt(listenAddr.slice(idx + 1), 10);
+  return Number.isFinite(port) && port > 0 && port <= 65535 ? port : 0;
+}
+
+export function RincoApp() {
+  const {
+    adapters,
+    roomState,
+    recentRooms,
+    logs,
+    loggingEnabled,
+    setLoggingEnabled,
+    clearLogs,
+    unexpectedDisconnect,
+    networkStatus,
+    networkAlert,
+    busy,
+    error,
+    setError,
+    appendLog,
+    refreshAdapters,
+    startHost,
+    joinRoom,
+    stopRoom,
+    setMaxMembers,
+    updateNickname,
+  } = useSession();
+
+  const toggleMuteRef = useRef<() => void>(() => {});
+  const handleShortcutToggle = useCallback(() => {
+    toggleMuteRef.current();
+  }, []);
+
+  const { settings, updateSettings, applyMuteShortcut } = useSettings(
+    handleShortcutToggle,
+    appendLog,
+  );
+
+  const audioOptions = useMemo(
+    () => ({
+      echoCancellation: settings.echo_cancellation,
+      noiseSuppression: settings.noise_suppression,
+      autoGainControl: settings.auto_gain_control,
+      opusLowLatency: settings.opus_low_latency,
+      playoutDelayMs: settings.playout_delay_ms,
+    }),
+    [
+      settings.echo_cancellation,
+      settings.noise_suppression,
+      settings.auto_gain_control,
+      settings.opus_low_latency,
+      settings.playout_delay_ms,
+    ],
+  );
+
+  const {
+    muted,
+    deafened,
+    peerVolumes,
+    inputDevices,
+    outputDevices,
+    inputDeviceLost,
+    outputDeviceLost,
+    stats,
+    iceRestartState,
+    sampleInputAmplitude,
+    sampleOutputAmplitude,
+    refreshDevices,
+    toggleMute,
+    toggleDeafen,
+    setPeerVolume,
+    changeInputDevice,
+    changeOutputDevice,
+    resolveOutputDeviceLoss,
+    changeInputGain,
+    changeOutputVolume,
+    restartIce,
+  } = useVoice(
+    roomState,
+    settings.input_device_id,
+    settings.output_device_id,
+    settings.input_gain,
+    settings.output_volume,
+    settings.default_unmuted_on_join,
+    appendLog,
+    audioOptions,
+  );
+
+  toggleMuteRef.current = () => {
+    toggleMute(true);
+  };
+
+  const {
+    autoEnabled: monitorEnabled,
+    setAutoEnabled: setMonitorEnabled,
+    intervalSec: monitorIntervalSec,
+    setIntervalSec: setMonitorIntervalSec,
+    summary: monitorSummary,
+    formatDuration,
+    buildMarkdownReport,
+  } = useCallMonitor(roomState, stats, muted);
+
+  const [themeId, setThemeId] = useState<RincoThemeId>(() => loadSavedTheme());
+  const [activeView, setActiveView] = useState<ActiveNavView>({
+    kind: "quick-call",
+  });
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [createChannelOpen, setCreateChannelOpen] = useState(false);
+  const [localChannels, setLocalChannels] = useState<LocalChannelItem[]>(() =>
+    loadLocalChannels(),
+  );
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator !== "undefined" ? navigator.onLine : true,
+  );
+  const [bannerDismissed, setBannerDismissed] = useState(false);
+
+  useEffect(() => {
+    applyTheme(themeId);
+  }, [themeId]);
+
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, []);
+
+  // Automatically reset dismissed state when a new disconnect/alert/device-loss condition occurs
+  const alertFingerprint = `${!isOnline}|${!networkStatus.ok ? networkStatus.reason : ""}|${unexpectedDisconnect}|${networkAlert?.message ?? ""}|${roomState.mesh_warnings.length}|${inputDeviceLost}`;
+  useEffect(() => {
+    setBannerDismissed(false);
+  }, [alertFingerprint]);
+
+  const theme = useMemo(() => getThemeOption(themeId), [themeId]);
+
+  const selectedIp = useMemo(() => {
+    if (
+      settings.preferred_interface_ip &&
+      adapters.some((a) => a.ip === settings.preferred_interface_ip)
+    ) {
+      return settings.preferred_interface_ip;
+    }
+    return (
+      adapters.find((a) => a.is_radmin && a.is_up)?.ip ??
+      adapters.find((a) => a.is_up)?.ip ??
+      adapters[0]?.ip ??
+      ""
+    );
+  }, [adapters, settings.preferred_interface_ip]);
+
+  const mergedChannels = useMemo(() => {
+    const map = new Map<string, LocalChannelItem>();
+    for (const ch of localChannels) {
+      map.set(ch.channelId, ch);
+    }
+    for (const r of recentRooms) {
+      if (r.mode === "persistent" && !map.has(r.channel_id)) {
+        map.set(r.channel_id, {
+          channelId: r.channel_id,
+          name: r.channel_id,
+          lastHostIp: r.host,
+          lastPort: r.port,
+          inviteCode: r.invite_code,
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [localChannels, recentRooms]);
+
+  const handleCycleTheme = () => {
+    const idx = THEME_OPTIONS.findIndex((t) => t.id === themeId);
+    const next = THEME_OPTIONS[(idx + 1) % THEME_OPTIONS.length];
+    setThemeId(next.id);
+  };
+
+  const handleSaveNickname = async (nextNick: string) => {
+    await updateSettings({ nickname: nextNick });
+    if (roomState.active) {
+      await updateNickname(nextNick);
+    }
+  };
+
+  const handleStartQuickHost = async (password: string) => {
+    if (!selectedIp) {
+      setError("No available network adapter found. Please check Radmin VPN or Settings.");
+      return;
+    }
+    await startHost(
+      selectedIp,
+      0,
+      settings.cert_mode,
+      "ephemeral",
+      settings.max_room_members,
+      settings.nickname || undefined,
+      password || undefined,
+      settings.strict_subnet_only,
+    );
+    setActiveView({ kind: "quick-call" });
+  };
+
+  const handleJoinQuickRoom = async (inviteCode: string, password: string) => {
+    const snap = await joinRoom(
+      inviteCode,
+      settings.nickname || undefined,
+      password || undefined,
+    );
+    if (snap.mode === "persistent") {
+      setActiveView({ kind: "channel", channelId: snap.channel_id });
+    } else {
+      setActiveView({ kind: "quick-call" });
+    }
+  };
+
+  const handleCreatePersistentChannel = async (
+    name: string,
+    password: string,
+    startImmediately: boolean,
+  ) => {
+    if (startImmediately) {
+      if (!selectedIp) {
+        setError("No available network adapter found.");
+        return;
+      }
+      const snap = await startHost(
+        selectedIp,
+        0,
+        settings.cert_mode,
+        "persistent",
+        settings.max_room_members,
+        settings.nickname || undefined,
+        password || undefined,
+        settings.strict_subnet_only,
+      );
+      const item: LocalChannelItem = {
+        channelId: snap.channel_id,
+        name,
+        lastHostIp: selectedIp,
+        lastPort: parsePortFromListenAddr(snap.listen_addr),
+        inviteCode: snap.invite_code ?? undefined,
+      };
+      const updated = [
+        item,
+        ...localChannels.filter((c) => c.channelId !== item.channelId),
+      ];
+      setLocalChannels(updated);
+      saveLocalChannels(updated);
+      setActiveView({ kind: "channel", channelId: item.channelId });
+    } else {
+      const id = `ch_${Math.random().toString(16).slice(2, 8)}`;
+      const item: LocalChannelItem = {
+        channelId: id,
+        name,
+        lastHostIp: selectedIp || "",
+        lastPort: 0,
+      };
+      const updated = [item, ...localChannels];
+      setLocalChannels(updated);
+      saveLocalChannels(updated);
+      setActiveView({ kind: "channel", channelId: id });
+    }
+  };
+
+  const handleStartChannelAsHost = async (
+    channel: LocalChannelItem,
+    password: string,
+  ) => {
+    if (!selectedIp) {
+      setError("No available network adapter found.");
+      return;
+    }
+    const snap = await startHost(
+      selectedIp,
+      0,
+      settings.cert_mode,
+      "persistent",
+      settings.max_room_members,
+      settings.nickname || undefined,
+      password || undefined,
+      settings.strict_subnet_only,
+    );
+    const updated = localChannels.map((c) =>
+      c.channelId === channel.channelId
+        ? {
+            ...c,
+            channelId: snap.channel_id,
+            lastHostIp: selectedIp,
+            lastPort: parsePortFromListenAddr(snap.listen_addr),
+            inviteCode: snap.invite_code ?? c.inviteCode,
+          }
+        : c,
+    );
+    setLocalChannels(updated);
+    saveLocalChannels(updated);
+    setActiveView({ kind: "channel", channelId: snap.channel_id });
+  };
+
+  const handleReconnectChannel = async (
+    channel: LocalChannelItem,
+    password: string,
+  ) => {
+    if (!channel.inviteCode) {
+      throw new Error("No cached invite code for this channel.");
+    }
+    await joinRoom(
+      channel.inviteCode,
+      settings.nickname || undefined,
+      password || undefined,
+    );
+  };
+
+  const friendlyError = error ? toFriendlyError(error) : null;
+
+  const selectedChannel =
+    activeView.kind === "channel"
+      ? mergedChannels.find((c) => c.channelId === activeView.channelId) ?? null
+      : null;
+
+  const isViewingActiveChannel =
+    activeView.kind === "channel" &&
+    roomState.active &&
+    roomState.mode === "persistent" &&
+    roomState.channel_id === activeView.channelId;
+
+  const isViewingActiveQuickRoom =
+    activeView.kind === "quick-call" &&
+    roomState.active &&
+    roomState.mode === "ephemeral";
+
+  const globalBanner = (() => {
+    if (bannerDismissed) return null;
+    if (!isOnline) {
+      return {
+        tone: "danger" as const,
+        text: "System reports offline network state. Check your Radmin VPN or LAN adapter.",
+      };
+    }
+    if (!networkStatus.ok) {
+      return {
+        tone: "danger" as const,
+        text: networkStatus.reason || "Network adapter or Radmin VPN went offline.",
+      };
+    }
+    if (inputDeviceLost) {
+      return {
+        tone: "warn" as const,
+        text: "Microphone disconnected — mic locked to muted. Open Settings -> Audio to select another input device.",
+      };
+    }
+    if (unexpectedDisconnect) {
+      return {
+        tone: "warn" as const,
+        text: "Host signaling connection interrupted. Existing peer audio may continue briefly.",
+      };
+    }
+    if (networkAlert) {
+      return {
+        tone: "warn" as const,
+        text: networkAlert.message,
+      };
+    }
+    if (roomState.mesh_warnings.length > 0) {
+      const w = roomState.mesh_warnings[0];
+      return {
+        tone: "warn" as const,
+        text: `Mesh connectivity warning between ${w.peer_a_name} and ${w.peer_b_name}.`,
+      };
+    }
+    return null;
+  })();
+
+  return (
+    <div className="h-screen w-screen overflow-hidden flex bg-base text-fg">
+      <Sidebar
+        activeView={activeView}
+        onSelectView={setActiveView}
+        adapters={adapters}
+        selectedIp={selectedIp}
+        roomState={roomState}
+        channels={mergedChannels}
+        onOpenCreateChannel={() => setCreateChannelOpen(true)}
+        anomalyCount={monitorSummary.anomalyCount}
+        nickname={settings.nickname}
+        onSaveNickname={(n) => void handleSaveNickname(n)}
+        themeId={themeId}
+        onCycleTheme={handleCycleTheme}
+        onOpenSettings={() => setSettingsOpen(true)}
+      />
+
+      <main className="flex-1 flex flex-col min-w-0 min-h-0 relative bg-base">
+        {globalBanner && (
+          <div
+            className={`px-5 py-2 border-b text-[12px] flex items-center justify-between gap-3 shrink-0 ${
+              globalBanner.tone === "danger"
+                ? "bg-danger-surface border-danger-border text-danger-text"
+                : "bg-warn-surface border-warn-border text-warn-text"
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <IconAlert size={14} className="shrink-0" />
+              <span className="truncate">{globalBanner.text}</span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {inputDeviceLost && (
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(true)}
+                  className="px-2.5 py-1 rounded bg-warn/20 hover:bg-warn/30 border border-warn-border text-[11px] font-medium"
+                >
+                  Select Mic
+                </button>
+              )}
+              {roomState.active && !inputDeviceLost && (
+                <button
+                  type="button"
+                  disabled={iceRestartState.status === "restarting"}
+                  onClick={() => void restartIce()}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-elevated/60 hover:bg-elevated border border-current/25 text-[11px] font-medium"
+                >
+                  <IconRefresh
+                    size={12}
+                    className={iceRestartState.status === "restarting" ? "animate-spin" : ""}
+                  />
+                  <span>Reconnect ICE</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setBannerDismissed(true)}
+                className="text-[11px] opacity-75 hover:opacity-100 px-1"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
+
+        {friendlyError && (
+          <div className="mx-5 mt-3 px-4 py-2.5 rounded-xl bg-danger-surface border border-danger-border text-danger-text text-[12px] flex items-start justify-between gap-3 shrink-0">
+            <div className="flex items-start gap-2 min-w-0">
+              <IconAlert size={15} className="mt-0.5 shrink-0" />
+              <div className="min-w-0">
+                <div className="font-semibold">{friendlyError.title}</div>
+                <div className="opacity-85 text-[11px] mt-0.5">
+                  {friendlyError.suggestion}
+                </div>
+                {friendlyError.detail && (
+                  <div className="opacity-70 font-mono text-[10px] mt-1 break-all">
+                    {friendlyError.detail}
+                  </div>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setError(null)}
+              className="p-0.5 opacity-75 hover:opacity-100 shrink-0"
+            >
+              <IconClose size={14} />
+            </button>
+          </div>
+        )}
+
+        <div className="flex-1 min-h-0">
+          {activeView.kind === "diagnostics" ? (
+            <DiagnosticsView
+              roomState={roomState}
+              stats={stats}
+              logs={logs}
+              loggingEnabled={loggingEnabled}
+              onSetLoggingEnabled={setLoggingEnabled}
+              onClearLogs={clearLogs}
+              monitorEnabled={monitorEnabled}
+              onSetMonitorEnabled={setMonitorEnabled}
+              monitorIntervalSec={monitorIntervalSec}
+              onSetMonitorIntervalSec={setMonitorIntervalSec}
+              monitorSummary={monitorSummary}
+              formatDuration={formatDuration}
+              buildMarkdownReport={buildMarkdownReport}
+              iceRestartState={iceRestartState}
+              onRestartIce={restartIce}
+            />
+          ) : isViewingActiveQuickRoom || isViewingActiveChannel ? (
+            <VoiceRoomView
+              channelDisplayName={selectedChannel?.name}
+              roomState={roomState}
+              stats={stats}
+              adapters={adapters}
+              networkStatus={networkStatus}
+              muted={muted}
+              deafened={deafened}
+              muteShortcut={settings.mute_shortcut}
+              peerVolumes={peerVolumes}
+              inputDevices={inputDevices}
+              outputDevices={outputDevices}
+              selectedInputId={settings.input_device_id}
+              selectedOutputId={settings.output_device_id}
+              iceRestartState={iceRestartState}
+              theme={theme}
+              sampleInputAmplitude={sampleInputAmplitude}
+              sampleOutputAmplitude={sampleOutputAmplitude}
+              onToggleMute={() => toggleMute(false)}
+              onToggleDeafen={toggleDeafen}
+              onSetPeerVolume={setPeerVolume}
+              onSetMaxMembers={async (n) => {
+                try {
+                  await setMaxMembers(n);
+                  await updateSettings({ max_room_members: n });
+                } catch (err) {
+                  setError(String(err));
+                }
+              }}
+              onChangeInputDevice={async (id) => {
+                await updateSettings({ input_device_id: id });
+                await changeInputDevice(id);
+              }}
+              onChangeOutputDevice={async (id) => {
+                await updateSettings({ output_device_id: id });
+                await changeOutputDevice(id);
+              }}
+              onLeaveRoom={stopRoom}
+              onOpenDiagnostics={() => setActiveView({ kind: "diagnostics" })}
+            />
+          ) : activeView.kind === "channel" && selectedChannel ? (
+            <DormantChannelView
+              channel={selectedChannel}
+              busy={busy}
+              onStartAsHost={handleStartChannelAsHost}
+              onReconnectLastHost={handleReconnectChannel}
+            />
+          ) : (
+            <QuickCallView
+              busy={busy}
+              maxMembers={settings.max_room_members}
+              onChangeMaxMembers={(n) => {
+                void updateSettings({ max_room_members: n });
+                if (roomState.active && roomState.role === "host") {
+                  void setMaxMembers(n);
+                }
+              }}
+              onStartHost={handleStartQuickHost}
+              onJoinRoom={handleJoinQuickRoom}
+              recentRooms={recentRooms}
+            />
+          )}
+        </div>
+      </main>
+
+      <SettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        settings={settings}
+        adapters={adapters}
+        inputDevices={inputDevices}
+        outputDevices={outputDevices}
+        themeId={themeId}
+        onSelectTheme={setThemeId}
+        onUpdateSettings={updateSettings}
+        onApplyShortcut={applyMuteShortcut}
+        onChangeInputDevice={changeInputDevice}
+        onChangeOutputDevice={changeOutputDevice}
+        onChangeInputGain={changeInputGain}
+        onChangeOutputVolume={changeOutputVolume}
+        onRefreshAdapters={refreshAdapters}
+        onRefreshDevices={refreshDevices}
+      />
+
+      <CreateChannelModal
+        open={createChannelOpen}
+        busy={busy}
+        onClose={() => setCreateChannelOpen(false)}
+        onCreate={handleCreatePersistentChannel}
+      />
+
+      <OutputDeviceLostModal
+        open={outputDeviceLost}
+        outputDevices={outputDevices}
+        onConfirm={async (newDeviceId) => {
+          await updateSettings({ output_device_id: newDeviceId });
+          await resolveOutputDeviceLoss(newDeviceId);
+        }}
+      />
+    </div>
+  );
+}

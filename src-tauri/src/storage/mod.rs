@@ -47,6 +47,10 @@ fn default_max_room_members() -> usize {
     10
 }
 
+fn default_playout_delay_ms() -> u32 {
+    20
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
@@ -67,6 +71,16 @@ pub struct AppSettings {
     pub nickname: String,
     #[serde(default = "default_true")]
     pub strict_subnet_only: bool,
+    #[serde(default = "default_true")]
+    pub echo_cancellation: bool,
+    #[serde(default = "default_true")]
+    pub noise_suppression: bool,
+    #[serde(default = "default_true")]
+    pub auto_gain_control: bool,
+    #[serde(default = "default_true")]
+    pub opus_low_latency: bool,
+    #[serde(default = "default_playout_delay_ms")]
+    pub playout_delay_ms: u32,
 }
 
 impl AppSettings {
@@ -83,6 +97,7 @@ impl AppSettings {
         };
         self.max_room_members = self.max_room_members.clamp(2, 10);
         self.nickname = self.nickname.trim().chars().take(24).collect();
+        self.playout_delay_ms = self.playout_delay_ms.clamp(0, 200);
         self
     }
 }
@@ -101,6 +116,11 @@ impl Default for AppSettings {
             max_room_members: 10,
             nickname: String::new(),
             strict_subnet_only: true,
+            echo_cancellation: true,
+            noise_suppression: true,
+            auto_gain_control: true,
+            opus_low_latency: true,
+            playout_delay_ms: 20,
         }
     }
 }
@@ -286,10 +306,17 @@ mod tests {
             max_room_members: 6,
             nickname: "  测试昵称  ".to_string(),
             strict_subnet_only: false,
+            echo_cancellation: false,
+            noise_suppression: false,
+            auto_gain_control: false,
+            opus_low_latency: false,
+            playout_delay_ms: 999,
         };
         storage.save_settings(&updated).expect("save settings");
 
         let reloaded = storage.load_settings().expect("reload settings");
+        assert_eq!(reloaded.playout_delay_ms, 200);
+        assert!(!reloaded.echo_cancellation);
         assert_eq!(reloaded.preferred_interface_ip.as_deref(), Some("26.10.1.2"));
         assert_eq!(reloaded.mute_shortcut, "Alt+M");
         assert_eq!(reloaded.cert_mode, CertModeSetting::Ephemeral);
@@ -367,6 +394,11 @@ mod tests {
         assert_eq!(loaded.max_room_members, 10);
         assert_eq!(loaded.nickname, "");
         assert!(loaded.strict_subnet_only);
+        assert!(loaded.echo_cancellation);
+        assert!(loaded.noise_suppression);
+        assert!(loaded.auto_gain_control);
+        assert!(loaded.opus_low_latency);
+        assert_eq!(loaded.playout_delay_ms, 20);
 
         let _ = fs::remove_dir_all(&temp_dir);
     }

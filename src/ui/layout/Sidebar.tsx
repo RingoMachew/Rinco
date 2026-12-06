@@ -1,0 +1,307 @@
+import { useEffect, useState } from "react";
+import type { NetworkAdapterInfo, RecentRoom, RoomStateSnapshot } from "../../session/types";
+import {
+  IconActivity,
+  IconBolt,
+  IconHash,
+  IconPalette,
+  IconPlus,
+  IconSettings,
+} from "../Icons";
+import { THEME_OPTIONS, type RincoThemeId } from "../theme";
+
+export type ActiveNavView =
+  | { kind: "quick-call" }
+  | { kind: "channel"; channelId: string }
+  | { kind: "diagnostics" };
+
+export interface LocalChannelItem {
+  channelId: string;
+  name: string;
+  lastHostIp: string;
+  lastPort: number;
+  inviteCode?: string;
+}
+
+interface SidebarProps {
+  activeView: ActiveNavView;
+  onSelectView: (view: ActiveNavView) => void;
+  adapters: NetworkAdapterInfo[];
+  selectedIp: string;
+  roomState: RoomStateSnapshot;
+  channels: LocalChannelItem[];
+  onOpenCreateChannel: () => void;
+  anomalyCount: number;
+  nickname: string;
+  onSaveNickname: (next: string) => void;
+  themeId: RincoThemeId;
+  onCycleTheme: () => void;
+  onOpenSettings: () => void;
+  recentRooms?: RecentRoom[];
+}
+
+export function Sidebar({
+  activeView,
+  onSelectView,
+  adapters,
+  selectedIp,
+  roomState,
+  channels,
+  onOpenCreateChannel,
+  anomalyCount,
+  nickname,
+  onSaveNickname,
+  themeId,
+  onCycleTheme,
+  onOpenSettings,
+}: SidebarProps) {
+  const [editingNick, setEditingNick] = useState(false);
+  const [nickInput, setNickInput] = useState(nickname);
+
+  useEffect(() => {
+    setNickInput(nickname);
+  }, [nickname]);
+
+  const activeAdapter =
+    adapters.find((a) => a.ip === selectedIp) ??
+    adapters.find((a) => a.is_radmin) ??
+    adapters[0] ??
+    null;
+
+  const commitNickname = () => {
+    setEditingNick(false);
+    const cleaned = nickInput.trim().slice(0, 24);
+    if (cleaned !== nickname) {
+      onSaveNickname(cleaned);
+    }
+  };
+
+  const currentThemeLabel =
+    THEME_OPTIONS.find((t) => t.id === themeId)?.label ?? "Midnight";
+
+  const isQuickCallActive = activeView.kind === "quick-call";
+  const isDiagnosticsActive = activeView.kind === "diagnostics";
+
+  return (
+    <aside className="w-[224px] shrink-0 h-full bg-surface border-r border-border-subtle flex flex-col justify-between select-none">
+      <div className="flex flex-col min-h-0 flex-1">
+        <div className="px-4 pt-4 pb-3 border-b border-border-subtle space-y-2.5">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <span className="w-5 h-5 rounded-full border-2 border-accent-ring rinco-ring-glow inline-flex items-center justify-center">
+                <span className="w-1.5 h-1.5 rounded-full bg-accent-ring" />
+              </span>
+              <span className="text-[15px] font-semibold tracking-tight text-fg">
+                Rinco
+              </span>
+            </div>
+            {roomState.active && (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-online-subtle text-online-text text-[10px] font-medium">
+                <span className="w-1.5 h-1.5 rounded-full bg-online animate-pulse" />
+                Live
+              </span>
+            )}
+          </div>
+
+          <div
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-elevated border border-border-subtle text-[11px] text-fg-secondary w-full truncate"
+            title={
+              activeAdapter
+                ? `${activeAdapter.name} (${activeAdapter.ip})`
+                : "No network adapter detected"
+            }
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                activeAdapter?.is_up ? "bg-online" : "bg-warn"
+              }`}
+            />
+            <span className="font-mono tabular-nums truncate">
+              {activeAdapter
+                ? `${activeAdapter.is_radmin ? "Radmin" : "LAN"} · ${activeAdapter.ip}`
+                : "No adapter"}
+            </span>
+          </div>
+        </div>
+
+        <nav className="flex-1 overflow-y-auto px-2.5 py-3 space-y-5">
+          <div className="space-y-1">
+            <button
+              type="button"
+              onClick={() => onSelectView({ kind: "quick-call" })}
+              className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-[13px] font-medium transition-colors ${
+                isQuickCallActive
+                  ? "bg-highest text-fg"
+                  : "text-fg-secondary hover:bg-elevated hover:text-fg"
+              }`}
+            >
+              <span className="flex items-center gap-2">
+                <IconBolt size={15} className={isQuickCallActive ? "text-accent-ring" : ""} />
+                <span>Quick Call</span>
+              </span>
+              {roomState.active && roomState.mode === "ephemeral" && (
+                <span className="w-2 h-2 rounded-full bg-online" />
+              )}
+            </button>
+          </div>
+
+          <div className="space-y-1">
+            <div className="flex items-center justify-between px-2.5 pb-1">
+              <span className="text-[11px] font-semibold tracking-wider text-fg-muted uppercase">
+                Channels
+              </span>
+              <button
+                type="button"
+                onClick={onOpenCreateChannel}
+                title="Create Persistent Channel"
+                className="w-5 h-5 inline-flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-elevated transition-colors"
+              >
+                <IconPlus size={13} />
+              </button>
+            </div>
+
+            {channels.length === 0 ? (
+              <button
+                type="button"
+                onClick={onOpenCreateChannel}
+                className="w-full px-2.5 py-2 rounded-lg border border-dashed border-border-subtle text-left text-[12px] text-fg-muted hover:text-fg-secondary hover:border-border-strong transition-colors"
+              >
+                + Add a local channel
+              </button>
+            ) : (
+              channels.map((ch) => {
+                const isSelected =
+                  activeView.kind === "channel" &&
+                  activeView.channelId === ch.channelId;
+                const isHostingOrJoined =
+                  roomState.active &&
+                  roomState.mode === "persistent" &&
+                  roomState.channel_id === ch.channelId;
+
+                return (
+                  <button
+                    key={ch.channelId}
+                    type="button"
+                    onClick={() =>
+                      onSelectView({ kind: "channel", channelId: ch.channelId })
+                    }
+                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-left transition-colors ${
+                      isSelected
+                        ? "bg-highest text-fg"
+                        : "text-fg-secondary hover:bg-elevated hover:text-fg"
+                    }`}
+                  >
+                    <div className="min-w-0 flex items-center gap-2">
+                      <IconHash size={14} className="text-fg-muted shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-[13px] font-medium truncate">
+                          {ch.name}
+                        </div>
+                        <div className="text-[11px] text-fg-muted truncate">
+                          {isHostingOrJoined
+                            ? `${roomState.peers.length} online`
+                            : "Dormant"}
+                        </div>
+                      </div>
+                    </div>
+                    <span
+                      className={`w-2 h-2 rounded-full shrink-0 ${
+                        isHostingOrJoined ? "bg-online" : "bg-fg-muted/40"
+                      }`}
+                    />
+                  </button>
+                );
+              })
+            )}
+          </div>
+
+          <div className="space-y-1">
+            <div className="px-2.5 pb-1">
+              <span className="text-[11px] font-semibold tracking-wider text-fg-muted uppercase">
+                System
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => onSelectView({ kind: "diagnostics" })}
+              className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-[13px] font-medium transition-colors ${
+                isDiagnosticsActive
+                  ? "bg-highest text-fg"
+                  : "text-fg-secondary hover:bg-elevated hover:text-fg"
+              }`}
+            >
+              <span className="flex items-center gap-2">
+                <IconActivity
+                  size={15}
+                  className={isDiagnosticsActive ? "text-accent-ring" : ""}
+                />
+                <span>Diagnostics</span>
+              </span>
+              {anomalyCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-warn-surface border border-warn-border text-warn-text text-[10px] font-mono tabular-nums">
+                  {anomalyCount}
+                </span>
+              )}
+            </button>
+          </div>
+        </nav>
+      </div>
+
+      <div className="px-3 py-2.5 border-t border-border-subtle bg-surface flex items-center justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          {editingNick ? (
+            <input
+              autoFocus
+              type="text"
+              value={nickInput}
+              maxLength={24}
+              onChange={(e) => setNickInput(e.target.value)}
+              onBlur={commitNickname}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") commitNickname();
+                if (e.key === "Escape") {
+                  setNickInput(nickname);
+                  setEditingNick(false);
+                }
+              }}
+              className="w-full px-2 py-1 text-[12px] rounded bg-elevated border border-accent text-fg focus:outline-none"
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={() => setEditingNick(true)}
+              title="Click to edit nickname"
+              className="w-full flex items-center gap-2 px-1.5 py-1 rounded-md hover:bg-elevated transition-colors text-left"
+            >
+              <span className="w-6 h-6 rounded-full bg-highest border border-border-strong text-[11px] font-semibold text-fg inline-flex items-center justify-center shrink-0 uppercase">
+                {(nickname || "G").slice(0, 1)}
+              </span>
+              <span className="text-[12px] font-medium text-fg truncate">
+                {nickname || "Guest"}
+              </span>
+            </button>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={onCycleTheme}
+            title={`Switch Theme (${currentThemeLabel})`}
+            className="w-7 h-7 rounded-md inline-flex items-center justify-center text-fg-secondary hover:text-fg hover:bg-elevated transition-colors"
+          >
+            <IconPalette size={15} />
+          </button>
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            title="Settings"
+            className="w-7 h-7 rounded-md inline-flex items-center justify-center text-fg-secondary hover:text-fg hover:bg-elevated transition-colors"
+          >
+            <IconSettings size={15} />
+          </button>
+        </div>
+      </div>
+    </aside>
+  );
+}

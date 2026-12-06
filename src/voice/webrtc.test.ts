@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { VoiceEngine } from "./webrtc.ts";
+import type { RoomStateSnapshot, VoiceStatsSnapshot } from "../session/types.ts";
+import { evaluateMediaPath } from "./mediaPath.ts";
+import { mungeOpusLowLatencySdp, VoiceEngine } from "./webrtc.ts";
 
 class FakeTrack {
   id = "track-1";
   label = "Fake Mic";
   readyState: MediaStreamTrackState = "live";
   enabled = true;
+  onended: (() => void) | null = null;
   stop() {
     this.readyState = "ended";
   }
@@ -59,9 +62,21 @@ class FakePeerConnection {
     return { type: "offer", sdp: "fake-restart-offer" };
   }
 
+  async createAnswer(): Promise<RTCSessionDescriptionInit> {
+    return {
+      type: "answer",
+      sdp: "v=0\r\na=rtpmap:111 opus/48000/2\r\na=fmtp:111 minptime=20\r\na=sendrecv",
+    };
+  }
+
   async setLocalDescription(desc?: RTCSessionDescriptionInit) {
     if (desc) {
       this.localDescription = desc;
+      if (desc.type === "offer") {
+        this.signalingState = "have-local-offer";
+      } else if (desc.type === "answer") {
+        this.signalingState = "stable";
+      }
     } else if (this.remoteDescription?.type === "offer") {
       this.localDescription = { type: "answer", sdp: "fake-answer" };
       this.signalingState = "stable";
@@ -383,4 +398,310 @@ test("B3: C created at globalGen=4 accepts A's offer/ICE sent with generation=3"
   assert.equal(sentSignals.some((s) => s.kind === "answer" && s.to === "peer-a"), true);
 
   engineC.dispose();
+});
+
+test("mungeOpusLowLatencySdp injects low-latency params idempotently and preserves CRLF", () => {
+  const sdp = [
+    "v=0",
+    "m=audio 9 UDP/TLS/RTP/SAVPF 111 0",
+    "a=rtpmap:111 opus/48000/2",
+    "a=fmtp:111 minptime=20;useinbandfec=0;maxaveragebitrate=64000",
+    "a=rtpmap:0 PCMU/8000",
+  ].join("\r\n");
+
+  assert.equal(mungeOpusLowLatencySdp(sdp, false), sdp);
+
+  const once = mungeOpusLowLatencySdp(sdp, true);
+  assert.ok(once.includes("\r\n"));
+  assert.ok(
+    once.includes("a=fmtp:111 minptime=10;useinbandfec=1;maxaveragebitrate=64000;stereo=0"),
+  );
+  assert.ok(once.includes("a=rtpmap:0 PCMU/8000"));
+
+  const twice = mungeOpusLowLatencySdp(once, true);
+  assert.equal(twice, once);
+
+  const noFmtpSdp = "v=0\r\na=rtpmap:111 opus/48000/2\r\na=sendrecv";
+  const inserted = mungeOpusLowLatencySdp(noFmtpSdp, true);
+  assert.equal(
+    inserted,
+    "v=0\r\na=rtpmap:111 opus/48000/2\r\na=fmtp:111 minptime=10;useinbandfec=1;stereo=0\r\na=sendrecv",
+  );
+});
+
+test("mic unplug (rawTrack.onended) forces mute and fires onInputDeviceLost", async () => {
+  const { fakeTrack } = setupGlobals(5);
+  let inputLost = false;
+  const engine = new VoiceEngine({
+    onLog: () => {},
+    onStats: () => {},
+    onInputDeviceLost: (lost) => {
+      inputLost = lost;
+    },
+  });
+
+  await engine.ensureMicrophone("mic-usb");
+  engine.setMuted(false);
+  assert.equal(engine.isMuted(), false);
+  assert.equal(inputLost, false);
+
+  fakeTrack.onended?.();
+  assert.equal(engine.isMuted(), true);
+  assert.equal(inputLost, true);
+
+  engine.dispose();
+});
+
+test("output device unplug pauses playback until user explicitly resolves", async () => {
+  setupGlobals(5);
+  const createdAudios: Array<{
+    autoplay: boolean;
+    muted: boolean;
+    volume: number;
+    sinkIds: string[];
+    setSinkId: (id: string) => Promise<void>;
+    play: () => Promise<void>;
+    pause: () => void;
+  }> = [];
+  (globalThis as Record<string, unknown>).document = {
+    createElement: (_tag: string) => {
+      const audio = {
+        autoplay: false,
+        muted: false,
+        volume: 1.0,
+        sinkIds: [] as string[],
+        setSinkId: async (id: string) => {
+          audio.sinkIds.push(id);
+        },
+        play: async () => {},
+        pause: () => {},
+      };
+      createdAudios.push(audio);
+      return audio;
+    },
+  };
+
+  let outputLost = false;
+  let lostId: string | undefined;
+  const engine = new VoiceEngine({
+    onLog: () => {},
+    onStats: () => {},
+    sendSignalOverride: async () => {},
+    onOutputDeviceLost: (lost, id) => {
+      outputLost = lost;
+      lostId = id;
+    },
+  });
+
+  try {
+    await engine.connectPeer("host-1", "peer-2", 1, null);
+    await engine.setOutputDevice("headset-1");
+    assert.equal(engine.getEffectiveOutputGain(1.0), 1.0);
+
+    engine.handleDevicesChanged([
+      { kind: "audioinput", deviceId: "mic-1", label: "Mic", groupId: "g1" } as MediaDeviceInfo,
+      { kind: "audiooutput", deviceId: "speaker-1", label: "Built-in Speaker", groupId: "g2" } as MediaDeviceInfo,
+    ]);
+
+    assert.equal(outputLost, true);
+    assert.equal(lostId, "headset-1");
+    assert.equal(engine.isOutputPausedByDeviceLoss(), true);
+    assert.equal(engine.getEffectiveOutputGain(1.0), 0);
+    assert.equal(createdAudios[0].volume, 0);
+
+    // Resolving back to System Default Speaker (null) must call setSinkId("") and restore volume = 1.0
+    await engine.resolveOutputDeviceLoss(null);
+    assert.equal(outputLost, false);
+    assert.equal(engine.isOutputPausedByDeviceLoss(), false);
+    assert.equal(engine.getEffectiveOutputGain(1.0), 1.0);
+    assert.equal(createdAudios[0].sinkIds.at(-1), "");
+    assert.equal(createdAudios[0].volume, 1.0);
+  } finally {
+    engine.dispose();
+    delete (globalThis as Record<string, unknown>).document;
+  }
+});
+
+test("answer path applies Opus low-latency SDP munge via single createAnswer + setLocalDescription", async () => {
+  setupGlobals(5);
+  const sentSignals: Array<{ kind: string; data: unknown }> = [];
+  const engine = new VoiceEngine({
+    onLog: () => {},
+    onStats: () => {},
+    sendSignalOverride: async (kind, _to, _generation, data) => {
+      sentSignals.push({ kind, data });
+    },
+  });
+
+  await engine.connectPeer("host-1", "peer-2", 1, null);
+  await engine.handleSignal({
+    kind: "offer",
+    from: "peer-2",
+    to: "host-1",
+    channel_id: "c1",
+    generation: 1,
+    data: {
+      type: "offer",
+      sdp: "v=0\r\na=rtpmap:111 opus/48000/2\r\na=fmtp:111 minptime=20\r\na=sendrecv",
+    },
+  });
+
+  const answerSignal = sentSignals.find((s) => s.kind === "answer");
+  assert.ok(answerSignal, "expected answer signal to be sent");
+  const answerDesc = answerSignal.data as RTCSessionDescriptionInit;
+  assert.equal(answerDesc.type, "answer");
+  assert.ok(
+    answerDesc.sdp?.includes("minptime=10;useinbandfec=1;stereo=0"),
+    `expected munged low-latency opus fmtp in answer SDP, got: ${answerDesc.sdp}`,
+  );
+  assert.equal(FakePeerConnection.instances[0].signalingState, "stable");
+
+  engine.dispose();
+});
+
+test("evaluateMediaPath classifies idle, connecting, verified_radmin, unverified, and network_changed", () => {
+  const baseRoom: RoomStateSnapshot = {
+    active: false,
+    role: "idle",
+    channel_id: "",
+    host_instance_id: "",
+    local_peer_id: "host-1",
+    mode: "ephemeral",
+    generation: 1,
+    max_members: 10,
+    password_protected: false,
+    invite_code: null,
+    fingerprint: null,
+    listen_addr: null,
+    peers: [],
+    mesh_warnings: [],
+    last_rtt_ms: null,
+  };
+  const emptyStats: VoiceStatsSnapshot = {
+    connectionState: "idle",
+    iceConnectionState: "idle",
+    iceGatheringState: "idle",
+    signalingState: "idle",
+    selectedCandidatePair: null,
+    bytesSent: 0,
+    bytesReceived: 0,
+    packetsSent: 0,
+    packetsLost: 0,
+    jitterBufferDelayMs: null,
+    localCandidates: [],
+    remoteCandidates: [],
+    peerStats: [],
+  };
+  const adapters = [
+    {
+      name: "Radmin VPN",
+      description: "Famatech Radmin VPN",
+      ip: "26.10.0.1",
+      prefix_len: 8,
+      is_radmin: true,
+      is_loopback: false,
+      is_up: true,
+    },
+  ];
+  const okNet = { ok: true, kind: "online", reason: "" };
+
+  assert.equal(evaluateMediaPath(baseRoom, emptyStats, adapters, okNet).status, "idle");
+
+  const activeRoom = { ...baseRoom, active: true };
+  const connectingStats: VoiceStatsSnapshot = {
+    ...emptyStats,
+    peerStats: [
+      {
+        peerId: "peer-2",
+        connectionState: "connecting",
+        iceConnectionState: "checking",
+        rttMs: null,
+        jitterBufferDelayMs: null,
+        bytesSent: 0,
+        bytesReceived: 0,
+        packetsSent: 0,
+        packetsLost: 0,
+        selectedCandidatePair: null,
+      },
+    ],
+  };
+  assert.equal(evaluateMediaPath(activeRoom, connectingStats, adapters, okNet).status, "connecting");
+
+  const radminStats: VoiceStatsSnapshot = {
+    ...emptyStats,
+    peerStats: [
+      {
+        peerId: "peer-2",
+        connectionState: "connected",
+        iceConnectionState: "connected",
+        rttMs: 22,
+        jitterBufferDelayMs: 12,
+        bytesSent: 1000,
+        bytesReceived: 1000,
+        packetsSent: 50,
+        packetsLost: 0,
+        selectedCandidatePair: {
+          id: "pair-1",
+          state: "succeeded",
+          nominated: true,
+          localCandidateType: "host",
+          localProtocol: "udp",
+          localAddress: "26.10.0.1:50000",
+          remoteCandidateType: "host",
+          remoteProtocol: "udp",
+          remoteAddress: "26.200.5.9:50001",
+          currentRoundTripTimeMs: 22,
+        },
+      },
+    ],
+  };
+
+  const verifiedRes = evaluateMediaPath(activeRoom, radminStats, adapters, okNet);
+  assert.equal(verifiedRes.status, "verified_radmin");
+  assert.ok(verifiedRes.detail.includes("26.10.0.1:50000 -> 26.200.5.9:50001"));
+
+  assert.equal(
+    evaluateMediaPath(activeRoom, radminStats, adapters, {
+      ok: false,
+      kind: "radmin_down",
+      reason: "Radmin 网卡下线",
+    }).status,
+    "network_changed",
+  );
+
+  const mdnsStats: VoiceStatsSnapshot = {
+    ...radminStats,
+    peerStats: [
+      {
+        ...radminStats.peerStats[0],
+        selectedCandidatePair: {
+          ...radminStats.peerStats[0].selectedCandidatePair!,
+          localAddress: "abc.local:50000",
+          remoteAddress: "192.168.1.50:50001",
+        },
+      },
+    ],
+  };
+  const mdnsRes = evaluateMediaPath(activeRoom, mdnsStats, adapters, okNet);
+  assert.equal(mdnsRes.status, "unverified");
+  assert.ok(mdnsRes.detail.includes("mDNS"));
+  assert.ok(mdnsRes.detail.includes("abc.local:50000 -> 192.168.1.50:50001"));
+
+  const lanStats: VoiceStatsSnapshot = {
+    ...radminStats,
+    peerStats: [
+      {
+        ...radminStats.peerStats[0],
+        selectedCandidatePair: {
+          ...radminStats.peerStats[0].selectedCandidatePair!,
+          localAddress: "192.168.1.10:50000",
+          remoteAddress: "192.168.1.50:50001",
+        },
+      },
+    ],
+  };
+  const lanRes = evaluateMediaPath(activeRoom, lanStats, adapters, okNet);
+  assert.equal(lanRes.status, "unverified");
+  assert.ok(lanRes.detail.includes("未命中本机 Radmin 网卡"));
+  assert.ok(lanRes.detail.includes("192.168.1.10:50000 -> 192.168.1.50:50001"));
 });

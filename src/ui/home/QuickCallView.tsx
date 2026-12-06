@@ -1,0 +1,290 @@
+import { useState } from "react";
+import type { RecentRoom } from "../../session/types";
+import {
+  IconEye,
+  IconEyeOff,
+  IconHeadphones,
+  IconLink,
+  IconLock,
+  IconRadio,
+  IconUsers,
+} from "../Icons";
+
+interface QuickCallViewProps {
+  busy: boolean;
+  maxMembers: number;
+  onChangeMaxMembers: (n: number) => void;
+  onStartHost: (password: string) => Promise<void>;
+  onJoinRoom: (inviteCode: string, password: string) => Promise<void>;
+  recentRooms: RecentRoom[];
+}
+
+function formatRelativeTime(iso: string): string {
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return iso;
+  const diffMin = Math.max(0, Math.round((Date.now() - ts) / 60000));
+  if (diffMin < 1) return "Just now";
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.round(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  return `${Math.round(diffHr / 24)}d ago`;
+}
+
+const CAPACITY_OPTIONS = [2, 3, 4, 5, 6, 7, 8, 9, 10];
+
+export function QuickCallView({
+  busy,
+  maxMembers,
+  onChangeMaxMembers,
+  onStartHost,
+  onJoinRoom,
+  recentRooms,
+}: QuickCallViewProps) {
+  const [hostPassword, setHostPassword] = useState("");
+  const [showHostPwd, setShowHostPwd] = useState(false);
+  const [inviteInput, setInviteInput] = useState("");
+  const [joinPassword, setJoinPassword] = useState("");
+  const [showJoinPwd, setShowJoinPwd] = useState(false);
+
+  const handleHostSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await onStartHost(hostPassword);
+      setHostPassword("");
+    } catch {
+      // error already surfaced by useSession
+    }
+  };
+
+  const handleJoinSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inviteInput.trim()) return;
+    try {
+      await onJoinRoom(inviteInput.trim(), joinPassword);
+      setJoinPassword("");
+    } catch {
+      // error already surfaced by useSession
+    }
+  };
+
+  return (
+    <div className="h-full flex flex-col min-h-0">
+      <header className="h-14 shrink-0 px-6 border-b border-border-subtle bg-base flex items-center justify-between">
+        <div className="flex items-baseline gap-3">
+          <h1 className="text-[15px] font-semibold text-fg tracking-tight">
+            Quick Ephemeral Room
+          </h1>
+          <span className="text-[12px] text-fg-muted">
+            One-time voice rooms · No history saved
+          </span>
+        </div>
+      </header>
+
+      <div className="flex-1 overflow-y-auto px-6 py-8 flex flex-col items-center justify-center">
+        <div className="w-full max-w-3xl space-y-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5 items-stretch">
+            <form
+              onSubmit={handleHostSubmit}
+              className="p-5 rounded-xl bg-surface border border-border-subtle flex flex-col justify-between gap-5"
+            >
+              <div className="space-y-4">
+                <div className="flex items-start justify-between">
+                  <div>
+                    <h2 className="text-[16px] font-semibold text-fg">Create Room</h2>
+                    <p className="text-[12px] text-fg-secondary mt-0.5">
+                      Host a direct voice channel over your mesh IP.
+                    </p>
+                  </div>
+                  <IconRadio size={18} className="text-fg-muted mt-0.5" />
+                </div>
+
+                <div className="space-y-3">
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-medium text-fg-secondary">
+                      Password
+                    </span>
+                    <div className="relative flex items-center">
+                      <IconLock
+                        size={14}
+                        className="absolute left-3 text-fg-muted pointer-events-none"
+                      />
+                      <input
+                        type={showHostPwd ? "text" : "password"}
+                        maxLength={64}
+                        value={hostPassword}
+                        onChange={(e) => setHostPassword(e.target.value)}
+                        placeholder="Room password (optional)"
+                        className="w-full pl-9 pr-9 py-2 rounded-lg bg-elevated border border-border-subtle text-[13px] text-fg placeholder:text-fg-muted focus:outline-none focus:border-accent transition-colors"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowHostPwd((v) => !v)}
+                        title={showHostPwd ? "Hide password" : "Show password"}
+                        className="absolute right-2.5 text-fg-muted hover:text-fg p-1"
+                      >
+                        {showHostPwd ? <IconEyeOff size={14} /> : <IconEye size={14} />}
+                      </button>
+                    </div>
+                  </label>
+
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-medium text-fg-secondary">
+                      Capacity
+                    </span>
+                    <div className="relative flex items-center">
+                      <IconUsers
+                        size={14}
+                        className="absolute left-3 text-fg-muted pointer-events-none"
+                      />
+                      <select
+                        value={maxMembers}
+                        onChange={(e) => onChangeMaxMembers(Number(e.target.value))}
+                        className="w-full pl-9 pr-3 py-2 rounded-lg bg-elevated border border-border-subtle text-[13px] text-fg focus:outline-none focus:border-accent transition-colors"
+                      >
+                        {CAPACITY_OPTIONS.map((n) => (
+                          <option key={n} value={n}>
+                            Max Members: {n}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </label>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={busy}
+                className="w-full py-2 px-4 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-accent-on text-[13px] font-medium transition-colors"
+              >
+                {busy ? "Starting..." : "Start as Host"}
+              </button>
+            </form>
+
+            <form
+              onSubmit={handleJoinSubmit}
+              className="p-5 rounded-xl bg-surface border border-border-subtle flex flex-col justify-between gap-5"
+            >
+              <div className="space-y-4">
+                <div className="flex items-start justify-between">
+                  <div>
+                    <h2 className="text-[16px] font-semibold text-fg">Join Room</h2>
+                    <p className="text-[12px] text-fg-secondary mt-0.5">
+                      Connect to an active host using an invite code.
+                    </p>
+                  </div>
+                  <IconHeadphones size={18} className="text-fg-muted mt-0.5" />
+                </div>
+
+                <div className="space-y-3">
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-medium text-fg-secondary">
+                      Invite Code
+                    </span>
+                    <div className="relative flex items-center">
+                      <IconLink
+                        size={14}
+                        className="absolute left-3 text-fg-muted pointer-events-none"
+                      />
+                      <input
+                        type="text"
+                        value={inviteInput}
+                        onChange={(e) => setInviteInput(e.target.value)}
+                        placeholder="Paste lv2:... or lv1:... invite code"
+                        className="w-full pl-9 pr-3 py-2 rounded-lg bg-elevated border border-border-subtle font-mono text-[12px] text-fg placeholder:text-fg-muted focus:outline-none focus:border-accent transition-colors"
+                      />
+                    </div>
+                  </label>
+
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-medium text-fg-secondary">
+                      Password
+                    </span>
+                    <div className="relative flex items-center">
+                      <IconLock
+                        size={14}
+                        className="absolute left-3 text-fg-muted pointer-events-none"
+                      />
+                      <input
+                        type={showJoinPwd ? "text" : "password"}
+                        maxLength={64}
+                        value={joinPassword}
+                        onChange={(e) => setJoinPassword(e.target.value)}
+                        placeholder="Room password (if required)"
+                        className="w-full pl-9 pr-9 py-2 rounded-lg bg-elevated border border-border-subtle text-[13px] text-fg placeholder:text-fg-muted focus:outline-none focus:border-accent transition-colors"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowJoinPwd((v) => !v)}
+                        title={showJoinPwd ? "Hide password" : "Show password"}
+                        className="absolute right-2.5 text-fg-muted hover:text-fg p-1"
+                      >
+                        {showJoinPwd ? <IconEyeOff size={14} /> : <IconEye size={14} />}
+                      </button>
+                    </div>
+                  </label>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={busy || !inviteInput.trim()}
+                className="w-full py-2 px-4 rounded-lg bg-highest hover:bg-border-strong disabled:opacity-50 text-fg border border-border-subtle text-[13px] font-medium transition-colors"
+              >
+                {busy ? "Joining..." : "Join Voice"}
+              </button>
+            </form>
+          </div>
+
+          <section className="space-y-2">
+            <h3 className="text-[11px] font-semibold uppercase tracking-wider text-fg-muted px-1">
+              Recent Quick Rooms
+            </h3>
+            <div className="rounded-xl bg-surface border border-border-subtle overflow-hidden divide-y divide-border-subtle">
+              {recentRooms.length === 0 ? (
+                <div className="px-4 py-5 text-center text-[12px] text-fg-muted">
+                  No recent rooms yet. Start a room or paste an invite code above.
+                </div>
+              ) : (
+                recentRooms.slice(0, 5).map((room) => (
+                  <div
+                    key={`${room.channel_id}-${room.last_used_at}`}
+                    className="group flex items-center justify-between px-4 py-2.5 hover:bg-elevated transition-colors"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="font-mono text-[12px] text-fg tabular-nums truncate">
+                        {room.channel_id}
+                      </span>
+                      <span className="font-mono text-[12px] text-fg-secondary tabular-nums">
+                        {room.host}:{room.port}
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-elevated border border-border-subtle text-[11px] text-fg-secondary capitalize">
+                        {room.mode}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <span className="text-[11px] text-fg-muted tabular-nums">
+                        {formatRelativeTime(room.last_used_at)}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          setInviteInput(room.invite_code);
+                          void onJoinRoom(room.invite_code, joinPassword);
+                        }}
+                        className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 px-2.5 py-1 rounded-md bg-highest hover:bg-border-strong border border-border-subtle text-[11px] font-medium text-fg transition-opacity"
+                      >
+                        Reconnect
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}

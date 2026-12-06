@@ -8,8 +8,8 @@ export interface WaveformChartProps {
   sampleFn: () => number;
   active: boolean;
   inactiveState?: "muted" | "disconnected" | null;
-  strokeColor: string;
-  fillColor: string;
+  strokeColor?: string;
+  fillColor?: string;
 }
 
 export function WaveformChart({
@@ -17,8 +17,8 @@ export function WaveformChart({
   sampleFn,
   active,
   inactiveState = null,
-  strokeColor,
-  fillColor,
+  strokeColor = "#818cf8",
+  fillColor = "rgba(129, 140, 248, 0.2)",
 }: WaveformChartProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const labelRef = useRef<HTMLSpanElement | null>(null);
@@ -61,7 +61,7 @@ export function WaveformChart({
       const state = inactiveRef.current;
       if (state === "muted") {
         ctx.save();
-        ctx.strokeStyle = "#64748b";
+        ctx.strokeStyle = "rgba(113, 113, 122, 0.55)";
         ctx.lineWidth = Math.max(1, dpr);
         ctx.beginPath();
         ctx.moveTo(0, midY);
@@ -69,14 +69,14 @@ export function WaveformChart({
         ctx.stroke();
         ctx.restore();
         if (labelRef.current) {
-          labelRef.current.textContent = "已静音 (0%)";
+          labelRef.current.textContent = "Muted · 0%";
         }
         return;
       }
 
       if (state === "disconnected" || !activeRef.current) {
         ctx.save();
-        ctx.strokeStyle = "#475569";
+        ctx.strokeStyle = "rgba(113, 113, 122, 0.45)";
         ctx.lineWidth = Math.max(1, dpr);
         ctx.setLineDash([4 * dpr, 4 * dpr]);
         ctx.beginPath();
@@ -85,14 +85,13 @@ export function WaveformChart({
         ctx.stroke();
         ctx.restore();
         if (labelRef.current) {
-          labelRef.current.textContent = "未连接";
+          labelRef.current.textContent = "Idle";
         }
         return;
       }
 
-      // Subtle center reference baseline
       ctx.save();
-      ctx.strokeStyle = "rgba(148, 163, 184, 0.2)";
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.18)";
       ctx.lineWidth = Math.max(1, dpr * 0.75);
       ctx.beginPath();
       ctx.moveTo(0, midY);
@@ -105,18 +104,14 @@ export function WaveformChart({
       const maxAmpHeight = height * 0.44;
       const stepX = width / (BUFFER_SIZE - 1);
 
-      // Build centered symmetric envelope polygon (top left->right, bottom right->left)
       ctx.save();
       ctx.beginPath();
       for (let i = 0; i < BUFFER_SIZE; i += 1) {
         const amp = ring[(head + i) % BUFFER_SIZE];
         const x = i * stepX;
         const y = midY - Math.max(0.015, amp) * maxAmpHeight;
-        if (i === 0) {
-          ctx.moveTo(x, y);
-        } else {
-          ctx.lineTo(x, y);
-        }
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
       }
       for (let i = BUFFER_SIZE - 1; i >= 0; i -= 1) {
         const amp = ring[(head + i) % BUFFER_SIZE];
@@ -128,7 +123,6 @@ export function WaveformChart({
       ctx.fillStyle = fillColor;
       ctx.fill();
 
-      // Draw crisp upper & lower envelope stroke
       ctx.strokeStyle = strokeColor;
       ctx.lineWidth = Math.max(1.25, 1.5 * dpr);
       ctx.stroke();
@@ -136,7 +130,7 @@ export function WaveformChart({
 
       const latestAmp = ring[(head + BUFFER_SIZE - 1) % BUFFER_SIZE];
       if (labelRef.current) {
-        labelRef.current.textContent = `${Math.round(latestAmp * 100)}%`;
+        labelRef.current.textContent = `Active · ${Math.round(latestAmp * 100)}%`;
       }
     };
 
@@ -150,7 +144,6 @@ export function WaveformChart({
       drawFrame();
     };
 
-    // Reset ring buffer when active state changes
     if (!active) {
       ringRef.current.fill(0);
       writeIdxRef.current = 0;
@@ -184,27 +177,25 @@ export function WaveformChart({
     document.addEventListener("visibilitychange", handleVisibility);
 
     return () => {
-      if (timer !== null) {
-        window.clearInterval(timer);
-      }
+      if (timer !== null) window.clearInterval(timer);
       resizeObserver?.disconnect();
       document.removeEventListener("visibilitychange", handleVisibility);
     };
   }, [active, inactiveState, strokeColor, fillColor]);
 
   return (
-    <div className="bg-slate-950 border border-slate-800 rounded-lg p-2 space-y-1">
+    <div className="rounded-xl bg-surface border border-border-subtle px-3 py-2 flex flex-col gap-1">
       <div className="flex items-center justify-between text-[11px]">
-        <span className="text-slate-400">{title}</span>
-        <span ref={labelRef} className="font-mono text-slate-300">
+        <span className="text-fg-secondary font-medium">{title}</span>
+        <span ref={labelRef} className="font-mono text-fg tabular-nums">
           {inactiveState === "muted"
-            ? "已静音 (0%)"
+            ? "Muted · 0%"
             : inactiveState === "disconnected" || !active
-              ? "未连接"
-              : "0%"}
+              ? "Idle"
+              : "Active · 0%"}
         </span>
       </div>
-      <canvas ref={canvasRef} className="block w-full h-[52px]" />
+      <canvas ref={canvasRef} className="block w-full h-[46px]" />
     </div>
   );
 }

@@ -15,6 +15,11 @@ const DEFAULT_SETTINGS: AppSettings = {
   max_room_members: 10,
   nickname: "",
   strict_subnet_only: true,
+  echo_cancellation: true,
+  noise_suppression: true,
+  auto_gain_control: true,
+  opus_low_latency: true,
+  playout_delay_ms: 20,
 };
 
 function sanitizeSettings(raw: Partial<AppSettings>): AppSettings {
@@ -38,6 +43,17 @@ function sanitizeSettings(raw: Partial<AppSettings>): AppSettings {
     nickname,
     strict_subnet_only:
       raw.strict_subnet_only === undefined ? true : Boolean(merged.strict_subnet_only),
+    echo_cancellation:
+      raw.echo_cancellation === undefined ? true : Boolean(merged.echo_cancellation),
+    noise_suppression:
+      raw.noise_suppression === undefined ? true : Boolean(merged.noise_suppression),
+    auto_gain_control:
+      raw.auto_gain_control === undefined ? true : Boolean(merged.auto_gain_control),
+    opus_low_latency:
+      raw.opus_low_latency === undefined ? true : Boolean(merged.opus_low_latency),
+    playout_delay_ms: Number.isFinite(merged.playout_delay_ms)
+      ? Math.min(200, Math.max(0, Math.round(merged.playout_delay_ms)))
+      : 20,
   };
 }
 
