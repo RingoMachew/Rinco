@@ -1,0 +1,272 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import type {
+  CertModeSetting,
+  ChannelMode,
+  LogEvent,
+  NetworkAdapterInfo,
+  NetworkAlertEvent,
+  NetworkStatusEvent,
+  RecentRoom,
+  RoomStateSnapshot,
+} from "./types";
+
+const IDLE_ROOM_STATE: RoomStateSnapshot = {
+  active: false,
+  role: "idle",
+  channel_id: "",
+  host_instance_id: "",
+  local_peer_id: "",
+  mode: "ephemeral",
+  generation: 0,
+  max_members: 10,
+  password_protected: false,
+  invite_code: null,
+  fingerprint: null,
+  listen_addr: null,
+  peers: [],
+  mesh_warnings: [],
+  last_rtt_ms: null,
+};
+
+export function useSession() {
+  const [adapters, setAdapters] = useState<NetworkAdapterInfo[]>([]);
+  const [roomState, setRoomState] = useState<RoomStateSnapshot>(IDLE_ROOM_STATE);
+  const [recentRooms, setRecentRooms] = useState<RecentRoom[]>([]);
+  const [logs, setLogs] = useState<LogEvent[]>([]);
+  const [loggingEnabled, setLoggingEnabled] = useState(true);
+  const [unexpectedDisconnect, setUnexpectedDisconnect] = useState(false);
+  const [networkStatus, setNetworkStatus] = useState<NetworkStatusEvent>({
+    ok: true,
+    kind: "idle",
+    reason: "",
+  });
+  const [networkAlert, setNetworkAlert] = useState<NetworkAlertEvent | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const loggingEnabledRef = useRef(true);
+  loggingEnabledRef.current = loggingEnabled;
+  const intentionalStopRef = useRef(false);
+  const prevActiveRef = useRef(false);
+
+  const appendLog = useCallback(
+    (level: LogEvent["level"], source: string, message: string) => {
+      if (!loggingEnabledRef.current) return;
+      const now = new Date();
+      const ts = now.toTimeString().slice(0, 8) + "." + String(now.getMilliseconds()).padStart(3, "0");
+      setLogs((prev) => [{ ts, level, source, message }, ...prev].slice(0, 200));
+    },
+    [],
+  );
+
+  const clearLogs = useCallback(() => {
+    setLogs([]);
+  }, []);
+
+  const refreshAdapters = useCallback(async () => {
+    try {
+      const list = await invoke<NetworkAdapterInfo[]>("cmd_list_adapters");
+      setAdapters(list);
+      return list;
+    } catch (err) {
+      const msg = String(err);
+      appendLog("error", "network", `枚举网卡失败: ${msg}`);
+      return [];
+    }
+  }, [appendLog]);
+
+  const refreshRecentRooms = useCallback(async () => {
+    try {
+      const list = await invoke<RecentRoom[]>("cmd_load_recent_rooms");
+      setRecentRooms(list);
+    } catch (err) {
+      appendLog("warn", "storage", `读取最近房间失败: ${String(err)}`);
+    }
+  }, [appendLog]);
+
+  useEffect(() => {
+    void refreshAdapters();
+    void refreshRecentRooms();
+
+    const unlistenStatePromise = listen<RoomStateSnapshot>("room://state", (event) => {
+      const next = event.payload;
+      if (prevActiveRef.current && !next.active && !intentionalStopRef.current) {
+        setUnexpectedDisconnect(true);
+      }
+      if (next.active) {
+        setUnexpectedDisconnect(false);
+        intentionalStopRef.current = false;
+      }
+      prevActiveRef.current = next.active;
+      setRoomState(next);
+    });
+    const unlistenLogPromise = listen<LogEvent>("room://log", (event) => {
+      if (!loggingEnabledRef.current) return;
+      setLogs((prev) => [event.payload, ...prev].slice(0, 200));
+    });
+    const unlistenNetStatusPromise = listen<NetworkStatusEvent>("network://status", (event) => {
+      setNetworkStatus(event.payload);
+    });
+    const unlistenNetAlertPromise = listen<NetworkAlertEvent>("room://network-alert", (event) => {
+      setNetworkAlert(event.payload);
+      if (event.payload.kind === "auth_err") {
+        setError(event.payload.message);
+      }
+    });
+
+    return () => {
+      void unlistenStatePromise.then((u) => u());
+      void unlistenLogPromise.then((u) => u());
+      void unlistenNetStatusPromise.then((u) => u());
+      void unlistenNetAlertPromise.then((u) => u());
+    };
+  }, [refreshAdapters, refreshRecentRooms]);
+
+  const startHost = useCallback(
+    async (
+      bindIp: string,
+      port: number,
+      certMode: CertModeSetting,
+      channelMode: ChannelMode,
+      maxMembers?: number,
+      nickname?: string,
+      password?: string,
+      strictSubnetOnly?: boolean,
+    ) => {
+      setBusy(true);
+      setError(null);
+      setUnexpectedDisconnect(false);
+      setNetworkAlert(null);
+      intentionalStopRef.current = false;
+      try {
+        const snap = await invoke<RoomStateSnapshot>("cmd_start_host", {
+          bindIp,
+          port,
+          certMode,
+          channelMode,
+          maxMembers,
+          nickname,
+          password: password || null,
+          strictSubnetOnly,
+        });
+        setRoomState(snap);
+        return snap;
+      } catch (err) {
+        const msg = String(err);
+        setError(msg);
+        appendLog("error", "session", `启动房主失败: ${msg}`);
+        throw err;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [appendLog],
+  );
+
+  const joinRoom = useCallback(
+    async (inviteCode: string, nickname?: string, password?: string) => {
+      setBusy(true);
+      setError(null);
+      setUnexpectedDisconnect(false);
+      setNetworkAlert(null);
+      intentionalStopRef.current = false;
+      try {
+        const snap = await invoke<RoomStateSnapshot>("cmd_join_room", {
+          inviteCode,
+          nickname,
+          password: password || null,
+        });
+        setRoomState(snap);
+        void refreshRecentRooms();
+        return snap;
+      } catch (err) {
+        const msg = String(err);
+        setError(msg);
+        appendLog("error", "session", `加入房间失败: ${msg}`);
+        throw err;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [appendLog, refreshRecentRooms],
+  );
+
+  const setMaxMembers = useCallback(
+    async (maxMembers: number) => {
+      setError(null);
+      try {
+        const snap = await invoke<RoomStateSnapshot>("cmd_set_max_members", {
+          maxMembers,
+        });
+        setRoomState(snap);
+        return snap;
+      } catch (err) {
+        const msg = String(err);
+        setError(msg);
+        appendLog("error", "room", `调整人数上限失败: ${msg}`);
+        throw err;
+      }
+    },
+    [appendLog],
+  );
+
+  const updateNickname = useCallback(
+    async (nickname: string) => {
+      setError(null);
+      try {
+        await invoke("cmd_update_nickname", { nickname });
+      } catch (err) {
+        const msg = String(err);
+        setError(msg);
+        appendLog("error", "room", `更新昵称失败: ${msg}`);
+        throw err;
+      }
+    },
+    [appendLog],
+  );
+
+  const stopRoom = useCallback(async () => {
+    setBusy(true);
+    setError(null);
+    intentionalStopRef.current = true;
+    setUnexpectedDisconnect(false);
+    setNetworkAlert(null);
+    setNetworkStatus({ ok: true, kind: "idle", reason: "" });
+    try {
+      await invoke("cmd_stop_room");
+      prevActiveRef.current = false;
+      setRoomState(IDLE_ROOM_STATE);
+    } catch (err) {
+      const msg = String(err);
+      setError(msg);
+      appendLog("error", "session", `停止房间失败: ${msg}`);
+    } finally {
+      setBusy(false);
+    }
+  }, [appendLog]);
+
+  return {
+    adapters,
+    roomState,
+    recentRooms,
+    logs,
+    loggingEnabled,
+    setLoggingEnabled,
+    clearLogs,
+    unexpectedDisconnect,
+    networkStatus,
+    networkAlert,
+    busy,
+    error,
+    setError,
+    appendLog,
+    refreshAdapters,
+    startHost,
+    joinRoom,
+    stopRoom,
+    setMaxMembers,
+    updateNickname,
+  };
+}

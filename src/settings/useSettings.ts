@@ -1,0 +1,112 @@
+import { useCallback, useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import type { AppSettings } from "../session/types";
+
+const DEFAULT_SETTINGS: AppSettings = {
+  preferred_interface_ip: null,
+  input_device_id: null,
+  output_device_id: null,
+  mute_shortcut: "Ctrl+Shift+M",
+  cert_mode: "persistent_device",
+  input_gain: 1.0,
+  output_volume: 1.0,
+  default_unmuted_on_join: true,
+  max_room_members: 10,
+  nickname: "",
+  strict_subnet_only: true,
+};
+
+function sanitizeSettings(raw: Partial<AppSettings>): AppSettings {
+  const merged: AppSettings = { ...DEFAULT_SETTINGS, ...raw };
+  const inputGain = Number.isFinite(merged.input_gain)
+    ? Math.min(2.0, Math.max(0.0, merged.input_gain))
+    : 1.0;
+  const outputVolume = Number.isFinite(merged.output_volume)
+    ? Math.min(2.0, Math.max(0.0, merged.output_volume))
+    : 1.0;
+  const maxMembers = Number.isFinite(merged.max_room_members)
+    ? Math.min(10, Math.max(2, Math.round(merged.max_room_members)))
+    : 10;
+  const nickname = String(merged.nickname ?? "").trim().slice(0, 24);
+  return {
+    ...merged,
+    input_gain: inputGain,
+    output_volume: outputVolume,
+    default_unmuted_on_join: Boolean(merged.default_unmuted_on_join),
+    max_room_members: maxMembers,
+    nickname,
+    strict_subnet_only:
+      raw.strict_subnet_only === undefined ? true : Boolean(merged.strict_subnet_only),
+  };
+}
+
+export function useSettings(
+  onMuteToggleShortcut?: () => void,
+  onLog?: (level: "info" | "warn" | "error", source: string, msg: string) => void,
+) {
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void invoke<AppSettings>("cmd_load_settings")
+      .then((res) => {
+        if (active) {
+          setSettings(sanitizeSettings(res));
+          setLoaded(true);
+        }
+      })
+      .catch((err) => {
+        onLog?.("warn", "settings", `读取配置失败，使用默认值: ${String(err)}`);
+        if (active) setLoaded(true);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [onLog]);
+
+  useEffect(() => {
+    if (!onMuteToggleShortcut) return;
+    const unlistenPromise = listen<string>("desktop://mute-toggle", () => {
+      onMuteToggleShortcut();
+    });
+    return () => {
+      void unlistenPromise.then((u) => u());
+    };
+  }, [onMuteToggleShortcut]);
+
+  const updateSettings = useCallback(
+    async (patch: Partial<AppSettings>) => {
+      const next = sanitizeSettings({ ...settings, ...patch });
+      setSettings(next);
+      try {
+        await invoke("cmd_save_settings", { settings: next });
+      } catch (err) {
+        onLog?.("error", "settings", `保存配置失败: ${String(err)}`);
+      }
+      return next;
+    },
+    [settings, onLog],
+  );
+
+  const applyMuteShortcut = useCallback(
+    async (shortcut: string) => {
+      const registered = await invoke<string>("cmd_set_mute_shortcut", {
+        shortcut,
+      });
+      setSettings((prev) => ({ ...prev, mute_shortcut: registered }));
+      onLog?.("info", "desktop", `全局静音快捷键已更新为: ${registered}`);
+      return registered;
+    },
+    [onLog],
+  );
+
+  return {
+    settings,
+    loaded,
+    updateSettings,
+    applyMuteShortcut,
+  };
+}

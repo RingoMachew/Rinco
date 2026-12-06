@@ -1,0 +1,297 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import type {
+  LogEvent,
+  RoomSignalEvent,
+  RoomStateSnapshot,
+  VoiceStatsSnapshot,
+} from "../session/types";
+import { type IceRestartFeedback, VoiceEngine } from "./webrtc";
+
+const IDLE_STATS: VoiceStatsSnapshot = {
+  connectionState: "idle",
+  iceConnectionState: "idle",
+  iceGatheringState: "idle",
+  signalingState: "idle",
+  selectedCandidatePair: null,
+  bytesSent: 0,
+  bytesReceived: 0,
+  packetsSent: 0,
+  packetsLost: 0,
+  jitterBufferDelayMs: null,
+  localCandidates: [],
+  remoteCandidates: [],
+  peerStats: [],
+};
+
+export function useVoice(
+  roomState: RoomStateSnapshot,
+  inputDeviceId: string | null,
+  outputDeviceId: string | null,
+  inputGain: number,
+  outputVolume: number,
+  defaultUnmutedOnJoin: boolean,
+  onLog: (level: LogEvent["level"], source: string, message: string) => void,
+) {
+  const [muted, setMuted] = useState(true);
+  const [deafened, setDeafened] = useState(false);
+  const [peerVolumes, setPeerVolumes] = useState<Record<string, number>>({});
+  const [shortcutToggleCount, setShortcutToggleCount] = useState(0);
+  const [inputDevices, setInputDevices] = useState<MediaDeviceInfo[]>([]);
+  const [outputDevices, setOutputDevices] = useState<MediaDeviceInfo[]>([]);
+  const [stats, setStats] = useState<VoiceStatsSnapshot>(IDLE_STATS);
+  const [iceRestartState, setIceRestartState] = useState<IceRestartFeedback>({
+    status: "idle",
+    message: "",
+  });
+
+  const engineRef = useRef<VoiceEngine | null>(null);
+  if (!engineRef.current) {
+    engineRef.current = new VoiceEngine({
+      onLog,
+      onStats: setStats,
+      onIceRestartState: setIceRestartState,
+    });
+  }
+
+  const refreshDevices = useCallback(async () => {
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      setInputDevices(devices.filter((d) => d.kind === "audioinput"));
+      setOutputDevices(devices.filter((d) => d.kind === "audiooutput"));
+    } catch (err) {
+      onLog("warn", "voice", `枚举音频设备失败: ${String(err)}`);
+    }
+  }, [onLog]);
+
+  useEffect(() => {
+    void refreshDevices();
+    navigator.mediaDevices?.addEventListener("devicechange", refreshDevices);
+    return () => {
+      navigator.mediaDevices?.removeEventListener("devicechange", refreshDevices);
+      engineRef.current?.dispose();
+    };
+  }, [refreshDevices]);
+
+  // Listen for incoming WebRTC signaling envelopes forwarded from Rust WSS
+  useEffect(() => {
+    const unlistenPromise = listen<RoomSignalEvent>("room://rtc-signal", (event) => {
+      void engineRef.current?.handleSignal(event.payload).catch((err) => {
+        onLog("error", "webrtc", `处理远端信令失败: ${String(err)}`);
+      });
+    });
+    return () => {
+      void unlistenPromise.then((u) => u());
+    };
+  }, [onLog]);
+
+  const remotePeerIdsKey = roomState.peers
+    .filter((p) => p.peer_id !== roomState.local_peer_id)
+    .map((p) => p.peer_id)
+    .sort()
+    .join(",");
+
+  const defaultUnmutedRef = useRef(defaultUnmutedOnJoin);
+  defaultUnmutedRef.current = defaultUnmutedOnJoin;
+  const inputDeviceIdRef = useRef(inputDeviceId);
+  inputDeviceIdRef.current = inputDeviceId;
+
+  const lastMeshReportRef = useRef<string>("");
+
+  // Apply configured initial mute state when entering a room; force safe mute on leave
+  useEffect(() => {
+    const engine = engineRef.current!;
+    setPeerVolumes({});
+    engine.clearPeerVolumes();
+    if (roomState.active) {
+      const initialMuted = !defaultUnmutedRef.current;
+      engine.setMuted(initialMuted);
+      setMuted(initialMuted);
+      engine.setDeafened(false);
+      setDeafened(false);
+      lastMeshReportRef.current = "";
+    } else {
+      engine.setMuted(true);
+      setMuted(true);
+      engine.setDeafened(false);
+      setDeafened(false);
+      lastMeshReportRef.current = "";
+    }
+  }, [roomState.active, roomState.channel_id]);
+
+  // Report voice_state (mic muted / deafened) to Host whenever changed in an active room
+  useEffect(() => {
+    if (!roomState.active) return;
+    void invoke("cmd_update_voice_state", {
+      isMicMuted: muted,
+      isDeafened: deafened,
+    }).catch(() => {});
+  }, [roomState.active, muted, deafened]);
+
+  // Report non-fully-connected Mesh pairs every 3s (only when unreachable set changes)
+  useEffect(() => {
+    if (!roomState.active) return;
+    const timer = window.setInterval(() => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      const unreachable = engine.getUnreachablePeerIds(10000);
+      const key = unreachable.join(",");
+      if (key !== lastMeshReportRef.current) {
+        lastMeshReportRef.current = key;
+        void invoke("cmd_report_mesh_health", {
+          unreachablePeerIds: unreachable,
+        }).catch(() => {});
+      }
+    }, 3000);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [roomState.active]);
+
+  // Manage Mesh PeerSessions based on narrowed peer-ID set (never tears down healthy peers on 3rd join)
+  useEffect(() => {
+    const engine = engineRef.current!;
+    if (!roomState.active) {
+      engine.closePeerConnection();
+      setStats(IDLE_STATS);
+      return;
+    }
+
+    const remotePeerIds = remotePeerIdsKey ? remotePeerIdsKey.split(",") : [];
+    const currentInputId = inputDeviceIdRef.current;
+    if (remotePeerIds.length > 0) {
+      void engine
+        .syncPeers(
+          roomState.local_peer_id,
+          remotePeerIds,
+          roomState.generation,
+          currentInputId,
+        )
+        .then(() => refreshDevices())
+        .catch((err) => {
+          onLog("error", "voice", `同步多人 Mesh 连接失败: ${String(err)}`);
+        });
+    } else {
+      engine.closePeerConnection();
+      setStats(IDLE_STATS);
+      void engine
+        .ensureMicrophone(currentInputId)
+        .then(() => refreshDevices())
+        .catch((err) => {
+          onLog("warn", "voice", `预获取麦克风失败: ${String(err)}`);
+        });
+    }
+  }, [
+    roomState.active,
+    roomState.local_peer_id,
+    remotePeerIdsKey,
+    onLog,
+    refreshDevices,
+  ]);
+
+  // Poll getStats() every 1 second while in an active room
+  useEffect(() => {
+    if (!roomState.active) return;
+    const statsTimer = window.setInterval(() => {
+      void engineRef.current?.emitStats();
+    }, 1000);
+    return () => {
+      window.clearInterval(statsTimer);
+    };
+  }, [roomState.active]);
+
+  const sampleInputAmplitude = useCallback(() => {
+    return engineRef.current?.sampleAmplitudes().input ?? 0;
+  }, []);
+
+  const sampleOutputAmplitude = useCallback(() => {
+    return engineRef.current?.sampleAmplitudes().output ?? 0;
+  }, []);
+
+  const toggleMute = useCallback((fromShortcut = false) => {
+    const engine = engineRef.current!;
+    const next = !engine.isMuted();
+    engine.setMuted(next);
+    setMuted(next);
+    if (fromShortcut) {
+      setShortcutToggleCount((c) => c + 1);
+    }
+  }, []);
+
+  const toggleDeafen = useCallback(() => {
+    const engine = engineRef.current!;
+    const next = !engine.isDeafened();
+    engine.setDeafened(next);
+    setDeafened(next);
+  }, []);
+
+  const setPeerVolume = useCallback((peerId: string, volume: number) => {
+    const applied = engineRef.current?.setPeerVolume(peerId, volume) ?? volume;
+    setPeerVolumes((prev) => ({ ...prev, [peerId]: applied }));
+    return applied;
+  }, []);
+
+  const changeInputDevice = useCallback(
+    async (deviceId: string | null) => {
+      await engineRef.current?.switchInputDevice(deviceId);
+    },
+    [],
+  );
+
+  const changeOutputDevice = useCallback(
+    async (deviceId: string | null) => {
+      await engineRef.current?.setOutputDevice(deviceId);
+    },
+    [],
+  );
+
+  // Sync output device if updated before track arrives
+  useEffect(() => {
+    if (outputDeviceId) {
+      void engineRef.current?.setOutputDevice(outputDeviceId);
+    }
+  }, [outputDeviceId]);
+
+  useEffect(() => {
+    engineRef.current?.setInputGain(inputGain);
+  }, [inputGain]);
+
+  useEffect(() => {
+    engineRef.current?.setOutputVolume(outputVolume);
+  }, [outputVolume]);
+
+  const changeInputGain = useCallback((gain: number) => {
+    return engineRef.current?.setInputGain(gain) ?? gain;
+  }, []);
+
+  const changeOutputVolume = useCallback((volume: number) => {
+    return engineRef.current?.setOutputVolume(volume) ?? volume;
+  }, []);
+
+  const restartIce = useCallback(async () => {
+    await engineRef.current?.restartIce();
+  }, []);
+
+  return {
+    muted,
+    deafened,
+    peerVolumes,
+    shortcutToggleCount,
+    inputDevices,
+    outputDevices,
+    stats,
+    iceRestartState,
+    sampleInputAmplitude,
+    sampleOutputAmplitude,
+    refreshDevices,
+    toggleMute,
+    toggleDeafen,
+    setPeerVolume,
+    changeInputDevice,
+    changeOutputDevice,
+    changeInputGain,
+    changeOutputVolume,
+    restartIce,
+  };
+}

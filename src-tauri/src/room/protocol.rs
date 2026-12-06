@@ -1,0 +1,168 @@
+use crate::storage::ChannelMode;
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::time::Duration;
+use tauri::{AppHandle, Emitter};
+use uuid::Uuid;
+
+pub const PROTOCOL_VERSION: u8 = 1;
+pub const CAPABILITIES: [&str; 1] = ["voice_mesh_v1"];
+pub const MAX_ROOM_MEMBERS: usize = 10;
+
+pub const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
+pub const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(15);
+pub const ADAPTER_CHECK_INTERVAL: Duration = Duration::from_secs(3);
+pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(6);
+pub const AUTH_TIMEOUT: Duration = Duration::from_secs(5);
+pub const MAX_WS_MESSAGE_BYTES: usize = 128 * 1024;
+
+pub fn ws_config() -> tokio_tungstenite::tungstenite::protocol::WebSocketConfig {
+    tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
+        .max_message_size(Some(MAX_WS_MESSAGE_BYTES))
+        .max_frame_size(Some(MAX_WS_MESSAGE_BYTES))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SignalEnvelope {
+    pub v: u8,
+    pub id: String,
+    #[serde(rename = "type")]
+    pub msg_type: String,
+    pub payload: Value,
+}
+
+impl SignalEnvelope {
+    pub fn new(msg_type: &str, payload: Value) -> Self {
+        Self {
+            v: PROTOCOL_VERSION,
+            id: Uuid::new_v4().to_string(),
+            msg_type: msg_type.to_string(),
+            payload,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PeerSummary {
+    pub peer_id: String,
+    pub role: String,
+    pub capabilities: Vec<String>,
+    #[serde(default)]
+    pub nickname: String,
+    #[serde(default)]
+    pub is_mic_muted: bool,
+    #[serde(default)]
+    pub is_deafened: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MeshIsolationWarning {
+    pub peer_a_id: String,
+    pub peer_a_name: String,
+    pub peer_b_id: String,
+    pub peer_b_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RoomStateSnapshot {
+    pub active: bool,
+    pub role: String,
+    pub channel_id: String,
+    pub host_instance_id: String,
+    pub local_peer_id: String,
+    pub mode: ChannelMode,
+    pub generation: u64,
+    pub max_members: usize,
+    #[serde(default)]
+    pub password_protected: bool,
+    pub invite_code: Option<String>,
+    pub fingerprint: Option<String>,
+    pub listen_addr: Option<String>,
+    pub peers: Vec<PeerSummary>,
+    #[serde(default)]
+    pub mesh_warnings: Vec<MeshIsolationWarning>,
+    pub last_rtt_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RoomSignalEvent {
+    pub kind: String,
+    pub from: String,
+    pub to: String,
+    pub generation: u64,
+    pub data: Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LogEvent {
+    pub ts: String,
+    pub level: String,
+    pub source: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NetworkStatusEvent {
+    pub ok: bool,
+    pub kind: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NetworkAlertEvent {
+    pub kind: String,
+    pub message: String,
+}
+
+pub fn sanitize_nickname(raw: &str, fallback_prefix: &str, peer_id: &str) -> String {
+    let cleaned: String = raw.trim().chars().take(24).collect();
+    if !cleaned.is_empty() {
+        return cleaned;
+    }
+    let suffix = if peer_id.len() >= 4 {
+        &peer_id[peer_id.len() - 4..]
+    } else {
+        peer_id
+    };
+    format!("{}-{}", fallback_prefix, suffix)
+}
+
+pub fn emit_log(app: &AppHandle, level: &str, source: &str, message: impl Into<String>) {
+    let evt = LogEvent {
+        ts: Utc::now().format("%H:%M:%S%.3f").to_string(),
+        level: level.to_string(),
+        source: source.to_string(),
+        message: message.into(),
+    };
+    let _ = app.emit("room://log", evt);
+}
+
+pub fn emit_state(app: &AppHandle, snapshot: &RoomStateSnapshot) {
+    let _ = app.emit("room://state", snapshot.clone());
+}
+
+pub fn emit_rtc_signal(app: &AppHandle, signal: RoomSignalEvent) {
+    let _ = app.emit("room://rtc-signal", signal);
+}
+
+pub fn emit_network_status(app: &AppHandle, ok: bool, kind: &str, reason: impl Into<String>) {
+    let _ = app.emit(
+        "network://status",
+        NetworkStatusEvent {
+            ok,
+            kind: kind.to_string(),
+            reason: reason.into(),
+        },
+    );
+}
+
+pub fn emit_network_alert(app: &AppHandle, kind: &str, message: impl Into<String>) {
+    let _ = app.emit(
+        "room://network-alert",
+        NetworkAlertEvent {
+            kind: kind.to_string(),
+            message: message.into(),
+        },
+    );
+}

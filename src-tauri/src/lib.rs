@@ -1,0 +1,262 @@
+pub mod desktop;
+pub mod network;
+pub mod room;
+pub mod security;
+pub mod storage;
+
+use chrono::Utc;
+use desktop::ShortcutManager;
+use network::{decode_invite, list_ipv4_adapters, InvitePayload, NetworkAdapterInfo};
+use room::{RoomManager, RoomStateSnapshot};
+use security::CertMode;
+use serde_json::Value;
+use std::sync::Arc;
+use storage::{
+    AppSettings, CertModeSetting, ChannelMode, JsonFileStorage, RecentRoom, StorageBackend,
+};
+use tauri::{AppHandle, Manager, State};
+
+pub struct AppState {
+    pub storage: Arc<JsonFileStorage>,
+    pub room: Arc<RoomManager>,
+    pub shortcuts: Arc<ShortcutManager>,
+}
+
+fn to_security_cert_mode(mode: CertModeSetting) -> CertMode {
+    match mode {
+        CertModeSetting::Ephemeral => CertMode::Ephemeral,
+        CertModeSetting::PersistentDevice => CertMode::PersistentDevice,
+    }
+}
+
+#[tauri::command]
+fn cmd_list_adapters() -> Result<Vec<NetworkAdapterInfo>, String> {
+    list_ipv4_adapters()
+}
+
+#[tauri::command]
+fn cmd_load_settings(state: State<'_, AppState>) -> Result<AppSettings, String> {
+    state.storage.load_settings()
+}
+
+#[tauri::command]
+fn cmd_save_settings(state: State<'_, AppState>, settings: AppSettings) -> Result<(), String> {
+    state.storage.save_settings(&settings)
+}
+
+#[tauri::command]
+fn cmd_load_recent_rooms(state: State<'_, AppState>) -> Result<Vec<RecentRoom>, String> {
+    state.storage.load_recent_rooms()
+}
+
+#[tauri::command]
+fn cmd_parse_invite(invite_code: String) -> Result<InvitePayload, String> {
+    decode_invite(&invite_code)
+}
+
+#[tauri::command]
+async fn cmd_start_host(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    bind_ip: String,
+    port: Option<u16>,
+    cert_mode: Option<CertModeSetting>,
+    channel_mode: Option<ChannelMode>,
+    max_members: Option<usize>,
+    nickname: Option<String>,
+    password: Option<String>,
+    strict_subnet_only: Option<bool>,
+) -> Result<RoomStateSnapshot, String> {
+    let settings = state.storage.load_settings()?;
+    let resolved_cert_mode = cert_mode.unwrap_or(settings.cert_mode);
+    let resolved_channel_mode = channel_mode.unwrap_or(ChannelMode::Ephemeral);
+    let resolved_max = max_members.unwrap_or(settings.max_room_members).clamp(2, 10);
+    let resolved_nick = nickname.unwrap_or(settings.nickname);
+    let resolved_strict_subnet = strict_subnet_only.unwrap_or(settings.strict_subnet_only);
+
+    let snap = state
+        .room
+        .start_host(
+            app,
+            bind_ip,
+            port.unwrap_or(0),
+            to_security_cert_mode(resolved_cert_mode),
+            resolved_channel_mode,
+            resolved_max,
+            resolved_nick,
+            password,
+            resolved_strict_subnet,
+        )
+        .await?;
+
+    Ok(snap)
+}
+
+#[tauri::command]
+async fn cmd_join_room(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    invite_code: String,
+    nickname: Option<String>,
+    password: Option<String>,
+) -> Result<RoomStateSnapshot, String> {
+    let settings = state.storage.load_settings()?;
+    let resolved_nick = nickname.unwrap_or(settings.nickname);
+    let parsed = decode_invite(&invite_code)?;
+    let snap = state
+        .room
+        .join_room(app, invite_code.clone(), resolved_nick, password)
+        .await?;
+
+    let _ = state.storage.record_recent_room(RecentRoom {
+        invite_code: invite_code.trim().to_string(),
+        channel_id: parsed.channel_id,
+        host: parsed.host,
+        port: parsed.port,
+        mode: parsed.mode,
+        last_used_at: Utc::now().to_rfc3339(),
+    });
+
+    Ok(snap)
+}
+
+#[tauri::command]
+async fn cmd_stop_room(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    state.room.stop_session(&app).await
+}
+
+#[tauri::command]
+async fn cmd_set_max_members(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    max_members: usize,
+) -> Result<RoomStateSnapshot, String> {
+    let snap = state.room.set_max_members(&app, max_members).await?;
+    let mut settings = state.storage.load_settings()?;
+    settings.max_room_members = snap.max_members;
+    state.storage.save_settings(&settings)?;
+    Ok(snap)
+}
+
+#[tauri::command]
+async fn cmd_update_nickname(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    nickname: String,
+) -> Result<(), String> {
+    let mut settings = state.storage.load_settings()?;
+    settings.nickname = nickname.trim().chars().take(24).collect();
+    state.storage.save_settings(&settings)?;
+    state.room.update_nickname(&app, settings.nickname).await
+}
+
+#[tauri::command]
+async fn cmd_update_voice_state(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    is_mic_muted: bool,
+    is_deafened: bool,
+) -> Result<(), String> {
+    state
+        .room
+        .update_voice_state(&app, is_mic_muted, is_deafened)
+        .await
+}
+
+#[tauri::command]
+async fn cmd_report_mesh_health(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    unreachable_peer_ids: Vec<String>,
+) -> Result<(), String> {
+    state
+        .room
+        .report_mesh_health(&app, unreachable_peer_ids)
+        .await
+}
+
+#[tauri::command]
+async fn cmd_send_rtc_signal(
+    state: State<'_, AppState>,
+    kind: String,
+    to: String,
+    generation: u64,
+    data: Value,
+) -> Result<(), String> {
+    state.room.send_rtc_signal(kind, to, generation, data).await
+}
+
+#[tauri::command]
+fn cmd_set_mute_shortcut(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    shortcut: String,
+) -> Result<String, String> {
+    let registered = state.shortcuts.register_mute_shortcut(&app, &shortcut)?;
+    let mut settings = state.storage.load_settings()?;
+    settings.mute_shortcut = registered.clone();
+    state.storage.save_settings(&settings)?;
+    Ok(registered)
+}
+
+#[tauri::command]
+fn cmd_append_monitor_log(
+    state: State<'_, AppState>,
+    session_id: String,
+    json_line: String,
+) -> Result<String, String> {
+    state.storage.append_monitor_line(&session_id, &json_line)
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let builder = tauri::Builder::default();
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let builder = builder.plugin(tauri_plugin_global_shortcut::Builder::new().build());
+
+    builder
+        .setup(|app| {
+            let data_dir = app
+                .path()
+                .app_data_dir()
+                .map_err(|e| format!("解析应用数据目录失败: {}", e))?;
+
+            let storage = Arc::new(
+                JsonFileStorage::new(&data_dir)
+                    .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?,
+            );
+            let room = Arc::new(RoomManager::new(data_dir));
+            let shortcuts = Arc::new(ShortcutManager::default());
+
+            if let Ok(settings) = storage.load_settings() {
+                let _ = shortcuts.register_mute_shortcut(app.handle(), &settings.mute_shortcut);
+            }
+
+            app.manage(AppState {
+                storage,
+                room,
+                shortcuts,
+            });
+
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            cmd_list_adapters,
+            cmd_load_settings,
+            cmd_save_settings,
+            cmd_load_recent_rooms,
+            cmd_parse_invite,
+            cmd_start_host,
+            cmd_join_room,
+            cmd_stop_room,
+            cmd_set_max_members,
+            cmd_update_nickname,
+            cmd_update_voice_state,
+            cmd_report_mesh_health,
+            cmd_send_rtc_signal,
+            cmd_set_mute_shortcut,
+            cmd_append_monitor_log,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}

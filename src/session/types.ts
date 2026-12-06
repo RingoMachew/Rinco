@@ -1,0 +1,144 @@
+export type ChannelMode = "ephemeral" | "persistent";
+export type CertModeSetting = "ephemeral" | "persistent_device";
+
+export interface NetworkAdapterInfo {
+  name: string;
+  description: string;
+  ip: string;
+  prefix_len?: number | null;
+  is_radmin: boolean;
+  is_loopback: boolean;
+  is_up: boolean;
+}
+
+export interface AppSettings {
+  preferred_interface_ip: string | null;
+  input_device_id: string | null;
+  output_device_id: string | null;
+  mute_shortcut: string;
+  cert_mode: CertModeSetting;
+  input_gain: number;
+  output_volume: number;
+  default_unmuted_on_join: boolean;
+  max_room_members: number;
+  nickname: string;
+  strict_subnet_only: boolean;
+}
+
+export type IceRestartStatus = "idle" | "restarting" | "succeeded" | "failed";
+
+export interface AudioLevels {
+  inputLevel: number;
+  outputLevel: number;
+}
+
+export interface RecentRoom {
+  invite_code: string;
+  channel_id: string;
+  host: string;
+  port: number;
+  mode: ChannelMode;
+  last_used_at: string;
+}
+
+export interface PeerSummary {
+  peer_id: string;
+  role: string;
+  capabilities: string[];
+  nickname: string;
+  is_mic_muted: boolean;
+  is_deafened: boolean;
+}
+
+export interface MeshIsolationWarning {
+  peer_a_id: string;
+  peer_a_name: string;
+  peer_b_id: string;
+  peer_b_name: string;
+}
+
+export interface RoomStateSnapshot {
+  active: boolean;
+  role: "idle" | "host" | "peer" | string;
+  channel_id: string;
+  host_instance_id: string;
+  local_peer_id: string;
+  mode: ChannelMode;
+  generation: number;
+  max_members: number;
+  password_protected: boolean;
+  invite_code: string | null;
+  fingerprint: string | null;
+  listen_addr: string | null;
+  peers: PeerSummary[];
+  mesh_warnings: MeshIsolationWarning[];
+  last_rtt_ms: number | null;
+}
+
+export interface RoomSignalEvent {
+  kind: "offer" | "answer" | "ice" | string;
+  from: string;
+  to: string;
+  generation: number;
+  data: unknown;
+}
+
+export interface LogEvent {
+  ts: string;
+  level: "info" | "warn" | "error" | "debug" | string;
+  source: string;
+  message: string;
+}
+
+export interface NetworkStatusEvent {
+  ok: boolean;
+  kind: string;
+  reason: string;
+}
+
+export interface NetworkAlertEvent {
+  kind: string;
+  message: string;
+}
+
+export interface PeerVoiceStats {
+  peerId: string;
+  connectionState: RTCPeerConnectionState | "idle";
+  iceConnectionState: RTCIceConnectionState | "idle";
+  rttMs: number | null;
+  jitterBufferDelayMs: number | null;
+  bytesSent: number;
+  bytesReceived: number;
+  packetsSent: number;
+  packetsLost: number;
+  selectedCandidatePair: SelectedCandidatePairStats | null;
+}
+
+export interface SelectedCandidatePairStats {
+  id: string;
+  state: string;
+  nominated: boolean;
+  localCandidateType: string;
+  localProtocol: string;
+  localAddress: string;
+  remoteCandidateType: string;
+  remoteProtocol: string;
+  remoteAddress: string;
+  currentRoundTripTimeMs: number | null;
+}
+
+export interface VoiceStatsSnapshot {
+  connectionState: RTCPeerConnectionState | "idle";
+  iceConnectionState: RTCIceConnectionState | "idle";
+  iceGatheringState: RTCIceGatheringState | "idle";
+  signalingState: RTCSignalingState | "idle";
+  selectedCandidatePair: SelectedCandidatePairStats | null;
+  bytesSent: number;
+  bytesReceived: number;
+  packetsSent: number;
+  packetsLost: number;
+  jitterBufferDelayMs: number | null;
+  localCandidates: string[];
+  remoteCandidates: string[];
+  peerStats: PeerVoiceStats[];
+}

@@ -1,0 +1,248 @@
+pub mod auth;
+pub mod client;
+pub mod host;
+pub mod protocol;
+
+pub use protocol::*;
+
+use client::{join_room_runtime, PeerRuntime};
+use host::{start_host_runtime, HostRuntime};
+use crate::security::CertMode;
+use crate::storage::ChannelMode;
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::sync::Arc;
+use tauri::AppHandle;
+use tokio::sync::Mutex;
+
+enum ActiveSession {
+    Idle,
+    Host(Arc<HostRuntime>),
+    Peer(Arc<PeerRuntime>),
+}
+
+pub struct RoomManager {
+    data_dir: PathBuf,
+    session: Mutex<ActiveSession>,
+}
+
+impl RoomManager {
+    pub fn new(data_dir: PathBuf) -> Self {
+        Self {
+            data_dir,
+            session: Mutex::new(ActiveSession::Idle),
+        }
+    }
+
+    pub async fn stop_session(&self, app: &AppHandle) -> Result<(), String> {
+        let mut guard = self.session.lock().await;
+        match std::mem::replace(&mut *guard, ActiveSession::Idle) {
+            ActiveSession::Idle => {}
+            ActiveSession::Host(host) => {
+                host.shutdown().await;
+                emit_log(app, "info", "room", "已停止房主 WSS 服务");
+            }
+            ActiveSession::Peer(peer) => {
+                peer.shutdown().await;
+                emit_log(app, "info", "room", "已断开与房主的 WSS 连接");
+            }
+        }
+        emit_network_status(app, true, "idle", "");
+        emit_state(
+            app,
+            &RoomStateSnapshot {
+                active: false,
+                role: "idle".to_string(),
+                channel_id: String::new(),
+                host_instance_id: String::new(),
+                local_peer_id: String::new(),
+                mode: ChannelMode::Ephemeral,
+                generation: 0,
+                max_members: 10,
+                password_protected: false,
+                invite_code: None,
+                fingerprint: None,
+                listen_addr: None,
+                peers: Vec::new(),
+                mesh_warnings: Vec::new(),
+                last_rtt_ms: None,
+            },
+        );
+        Ok(())
+    }
+
+    pub async fn start_host(
+        &self,
+        app: AppHandle,
+        bind_ip: String,
+        port: u16,
+        cert_mode: CertMode,
+        channel_mode: ChannelMode,
+        max_members: usize,
+        nickname: String,
+        password: Option<String>,
+        strict_subnet_only: bool,
+    ) -> Result<RoomStateSnapshot, String> {
+        self.stop_session(&app).await?;
+        let (runtime, snap) = start_host_runtime(
+            app,
+            &self.data_dir,
+            bind_ip,
+            port,
+            cert_mode,
+            channel_mode,
+            max_members,
+            nickname,
+            password,
+            strict_subnet_only,
+        )
+        .await?;
+        *self.session.lock().await = ActiveSession::Host(runtime);
+        Ok(snap)
+    }
+
+    pub async fn join_room(
+        &self,
+        app: AppHandle,
+        invite_code: String,
+        nickname: String,
+        password: Option<String>,
+    ) -> Result<RoomStateSnapshot, String> {
+        self.stop_session(&app).await?;
+        let (runtime, snap) = join_room_runtime(app, invite_code, nickname, password).await?;
+        *self.session.lock().await = ActiveSession::Peer(runtime);
+        Ok(snap)
+    }
+
+    pub async fn set_max_members(
+        &self,
+        app: &AppHandle,
+        max_members: usize,
+    ) -> Result<RoomStateSnapshot, String> {
+        let guard = self.session.lock().await;
+        match &*guard {
+            ActiveSession::Host(host) => {
+                host.set_max_members(max_members).await?;
+                host.broadcast_room_state(app).await;
+                Ok(host.snapshot().await)
+            }
+            ActiveSession::Peer(_) => Err("仅房主可修改房间人数上限".to_string()),
+            ActiveSession::Idle => Err("当前未启动房间".to_string()),
+        }
+    }
+
+    pub async fn update_nickname(&self, app: &AppHandle, nickname: String) -> Result<(), String> {
+        let guard = self.session.lock().await;
+        match &*guard {
+            ActiveSession::Idle => Ok(()),
+            ActiveSession::Host(host) => {
+                let pid = host.local_peer_id.clone();
+                host.update_peer_nickname(&pid, &nickname).await;
+                host.broadcast_room_state(app).await;
+                Ok(())
+            }
+            ActiveSession::Peer(peer) => {
+                let cleaned: String = nickname.trim().chars().take(24).collect();
+                peer.send_envelope(SignalEnvelope::new(
+                    "profile_update",
+                    json!({ "nickname": cleaned }),
+                ))
+            }
+        }
+    }
+
+    pub async fn update_voice_state(
+        &self,
+        app: &AppHandle,
+        is_mic_muted: bool,
+        is_deafened: bool,
+    ) -> Result<(), String> {
+        let guard = self.session.lock().await;
+        match &*guard {
+            ActiveSession::Idle => Ok(()),
+            ActiveSession::Host(host) => {
+                let pid = host.local_peer_id.clone();
+                host.update_peer_voice_state(&pid, is_mic_muted, is_deafened)
+                    .await;
+                host.broadcast_room_state(app).await;
+                Ok(())
+            }
+            ActiveSession::Peer(peer) => peer.send_envelope(SignalEnvelope::new(
+                "voice_state",
+                json!({
+                    "is_mic_muted": is_mic_muted,
+                    "is_deafened": is_deafened,
+                }),
+            )),
+        }
+    }
+
+    pub async fn report_mesh_health(
+        &self,
+        app: &AppHandle,
+        unreachable_peer_ids: Vec<String>,
+    ) -> Result<(), String> {
+        let guard = self.session.lock().await;
+        match &*guard {
+            ActiveSession::Idle => Ok(()),
+            ActiveSession::Host(host) => {
+                let pid = host.local_peer_id.clone();
+                host.set_mesh_report(&pid, unreachable_peer_ids).await;
+                host.broadcast_room_state(app).await;
+                Ok(())
+            }
+            ActiveSession::Peer(peer) => peer.send_envelope(SignalEnvelope::new(
+                "mesh_health",
+                json!({ "unreachable_peer_ids": unreachable_peer_ids }),
+            )),
+        }
+    }
+
+    pub async fn send_rtc_signal(
+        &self,
+        kind: String,
+        to: String,
+        generation: u64,
+        data: Value,
+    ) -> Result<(), String> {
+        let guard = self.session.lock().await;
+        match &*guard {
+            ActiveSession::Idle => Err("当前未加入或启动任何房间".to_string()),
+            ActiveSession::Host(host) => host.send_rtc_to_peer(kind, to, generation, data).await,
+            ActiveSession::Peer(peer) => peer.send_envelope(SignalEnvelope::new(
+                "rtc_signal",
+                json!({
+                    "kind": kind,
+                    "from": peer.local_peer_id,
+                    "to": to,
+                    "generation": generation,
+                    "data": data,
+                }),
+            )),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signal_envelope_matches_v1_schema() {
+        let env = SignalEnvelope::new(
+            "hello",
+            json!({
+                "capabilities": CAPABILITIES,
+                "channel_id": "ch-1",
+                "host_instance_id": "host-1"
+            }),
+        );
+        let value = serde_json::to_value(&env).expect("serialize");
+        assert_eq!(value["v"], 1);
+        assert_eq!(value["type"], "hello");
+        assert!(value["id"].as_str().is_some());
+        assert_eq!(value["payload"]["capabilities"][0], "voice_mesh_v1");
+        assert_eq!(value["payload"]["channel_id"], "ch-1");
+        assert_eq!(value["payload"]["host_instance_id"], "host-1");
+    }
+}
