@@ -1,3 +1,4 @@
+import { AvatarImage } from "../AvatarImage";
 import { useI18n } from "../../i18n";
 import type { MemberReportEvent, MemberReportMetrics } from "../../session/types";
 import { useSpeakingMembers } from "../../voice/speaking";
@@ -38,6 +39,7 @@ import { ChatPanel } from "./ChatPanel";
 import type { RoomChat } from "../../session/useRoomChat";
 
 interface VoiceRoomViewProps {
+  avatars: Map<string, string>;
   chat: RoomChat;
   friends: FriendsState;
   friendBypass: FriendBypassProps;
@@ -84,7 +86,7 @@ interface VoiceRoomViewProps {
 const CAPACITY_OPTIONS = [2, 3, 4, 5, 6, 7, 8, 9, 10];
 
 export function VoiceRoomView({
-  chat, friends, friendBypass,
+  avatars, chat, friends, friendBypass,
   latestReport, reportUnavailable, onSendReport, onViewReports, onDismissReport,
   channelDisplayName,
   transferPending,
@@ -354,6 +356,7 @@ export function VoiceRoomView({
                 const vol = peerVolumes[peer.peer_id] ?? 1.0;
                 const friend = !isSelf && peer.device_fp ? friends.byFingerprint.get(peer.device_fp) : undefined;
                 const displayName = friend?.note || peer.nickname || peer.peer_id.slice(0, 8);
+                const image = avatars.get(peer.avatar_hash ?? "");
                 const canRequest = !isSelf && !friend && /^[0-9a-f]{64}$/.test(peer.device_fp ?? "") &&
                   peer.device_fp !== friends.myCard?.device_fp && peer.capabilities.includes("friends_v1");
                 const isMicMuted = isSelf ? muted : peer.is_mic_muted;
@@ -377,7 +380,7 @@ export function VoiceRoomView({
                               : "border-border-strong bg-elevated text-fg-secondary"
                           }`}
                         >
-                          {displayName.slice(0, 1)}
+                          <AvatarImage key={image} src={image} name={displayName} />
                         </div>
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
@@ -508,7 +511,7 @@ export function VoiceRoomView({
         </div>
 
         {supportsChat && chat.chatOpen && <ChatPanel key={roomState.host_instance_id} chat={chat}
-          friends={friends.byFingerprint} reconnecting={roomState.signaling_reconnecting === true} />}
+          peers={roomState.peers} avatars={avatars} friends={friends.byFingerprint} reconnecting={roomState.signaling_reconnecting === true} />}
       </div>
     </div>
   );

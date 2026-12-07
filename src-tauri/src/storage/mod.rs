@@ -4,6 +4,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex};
 use uuid::Uuid;
+pub mod avatar;
 mod sounds;
 pub mod friends;
 pub use friends::FriendRecord;
@@ -219,6 +220,7 @@ pub trait StorageBackend: Send + Sync {
 }
 
 pub struct JsonFileStorage {
+    avatar_updates: tokio::sync::watch::Sender<()>,
     base_dir: PathBuf,
     path: PathBuf,
     lock: Mutex<bool>,
@@ -248,6 +250,7 @@ impl JsonFileStorage {
         fs::create_dir_all(base_dir)
             .map_err(|e| format!("创建存储目录失败 ({}): {}", base_dir.display(), e))?;
         Ok(Self {
+            avatar_updates: tokio::sync::watch::channel(()).0,
             base_dir: base_dir.to_path_buf(),
             path: base_dir.join("stage0_state.json"),
             lock: Mutex::new(false),

@@ -7,7 +7,7 @@ use tauri::{AppHandle, Emitter};
 use uuid::Uuid;
 
 pub const PROTOCOL_VERSION: u8 = 1;
-pub const CAPABILITIES: [&str; 4] = ["voice_mesh_v1", "host_handover_v1", "friends_v1", "room_chat_v1"];
+pub const CAPABILITIES: [&str; 5] = ["voice_mesh_v1", "host_handover_v1", "friends_v1", "room_chat_v1", "avatars_v1"];
 pub const MAX_ROOM_MEMBERS: usize = 10;
 
 pub const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
@@ -45,6 +45,8 @@ impl SignalEnvelope {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PeerSummary {
+    #[serde(default)]
+    pub avatar_hash: Option<String>,
     #[serde(default)]
     pub device_fp: Option<String>,
     pub peer_id: String,

@@ -1,3 +1,4 @@
+import { AvatarSettings } from "./AvatarSettings";
 import { useI18n } from "../../i18n";
 import { useEffect, useState } from "react";
 import { SoundSettings } from "./SoundSettings";
@@ -349,6 +350,7 @@ export function SettingsModal({
 
             {tab === "appearance" && (
               <>
+                <AvatarSettings nickname={settings.nickname} />
                 <label className="flex items-center justify-between text-sm">
                   {t("language")}
                   <select value={language} onChange={e => void onUpdateSettings({ language: e.target.value === "zh-CN" ? "zh-CN" : "en" })}

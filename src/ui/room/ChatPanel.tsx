@@ -1,6 +1,7 @@
+import { AvatarImage } from "../AvatarImage";
 import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../../i18n";
-import type { FriendRecord } from "../../session/types";
+import type { FriendRecord, PeerSummary } from "../../session/types";
 import type { RoomChat } from "../../session/useRoomChat";
 import { EmojiPicker } from "./EmojiPicker";
 
@@ -9,7 +10,9 @@ const errors = {
   chat_pending: "chatPending", chat_unconfirmed: "chatUnconfirmed",
 } as const;
 
-export function ChatPanel({ chat, friends, reconnecting }: {
+export function ChatPanel({ chat, friends, reconnecting, peers, avatars }: {
+  peers: PeerSummary[];
+  avatars: Map<string, string>;
   chat: RoomChat; friends: Map<string, FriendRecord>; reconnecting: boolean;
 }) {
   const { language, t } = useI18n();
@@ -46,13 +49,23 @@ export function ChatPanel({ chat, friends, reconnecting }: {
     </header>
     <div ref={list} role="log" className="min-h-0 flex-1 overflow-y-auto p-3 space-y-3">
       {!chat.messages.length && <p className="text-sm text-fg-muted">{t("chatEmpty")}</p>}
-      {chat.messages.map(m => <article key={m.id}>
+      {chat.messages.map(m => {
+        const name = friends.get(m.from_device_fp ?? "")?.note || m.from_nickname;
+        const peer = peers.find(p => p.peer_id === m.from_peer_id);
+        const image = avatars.get(peer?.avatar_hash ?? "");
+        return <article key={m.id}>
         <header className="flex items-baseline justify-between gap-2 text-xs text-fg-muted">
-          <strong className="truncate text-fg">{friends.get(m.from_device_fp ?? "")?.note || m.from_nickname}</strong>
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="grid size-6 shrink-0 place-items-center rounded-full bg-elevated uppercase">
+              <AvatarImage key={image} src={image} name={name} />
+            </span>
+            <strong className="truncate text-fg">{name}</strong>
+          </span>
           <time dateTime={m.ts}>{new Date(m.ts).toLocaleTimeString(language, {hour:"2-digit",minute:"2-digit"})}</time>
         </header>
         <p className="whitespace-pre-wrap break-words text-sm">{m.text}</p>
-      </article>)}
+      </article>;
+      })}
     </div>
     <div className="border-t border-border-subtle p-3">
       <textarea ref={input} rows={2} value={draft} disabled={sending} autoComplete="off" spellCheck={false}

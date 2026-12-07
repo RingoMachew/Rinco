@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod avatar;
 pub mod chat;
 pub mod client;
 pub mod host;

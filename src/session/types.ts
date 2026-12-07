@@ -74,6 +74,7 @@ export interface FriendResponseEvent extends FriendRequestEvent {
   accepted: boolean;
 }
 export interface PeerSummary {
+  avatar_hash?: string | null;
   device_fp?: string | null;
   peer_id: string;
   role: string;

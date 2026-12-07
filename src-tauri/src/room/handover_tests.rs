@@ -341,7 +341,7 @@ async fn handover_frames_require_a_completed_handshake() {
         let tx = chat_tx.clone();
         handle.listen("room://chat", move |_| { let _ = tx.send(()); });
     }
-    for kind in ["handover_req", "handover_ready", "member_report", "chat_msg"] {
+    for kind in ["handover_req", "handover_ready", "member_report", "chat_msg", "avatar_put", "avatar_clear", "avatar_get"] {
         let tcp = tokio::net::TcpStream::connect(&old.listen_addr)
             .await
             .unwrap();
@@ -367,6 +367,84 @@ async fn handover_frames_require_a_completed_handshake() {
     assert!(tokio::time::timeout(Duration::from_millis(150), chat_rx.recv()).await.is_err());
     observer.shutdown().await;
     old.shutdown().await;
+}
+
+#[tokio::test]
+async fn avatar_sync_uses_only_hash_in_snapshots_and_unicasts_verified_data() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+    use crate::storage::avatar::Avatar;
+    let app = mock_app();
+    let other = mock_app();
+    let host = host(app.handle()).await;
+    let (sender, _) = join_room_runtime(other.handle().clone(), host.invite_code.clone(), "Sender".into(), None).await.unwrap();
+    let tls = tokio_rustls::TlsConnector::from(crate::security::build_tls_client_config(&host.fingerprint).unwrap());
+    let tcp = tokio::net::TcpStream::connect(&host.listen_addr).await.unwrap();
+    let stream = tls.connect("127.0.0.1".try_into().unwrap(), tcp).await.unwrap();
+    let (mut ws, _) = tokio_tungstenite::client_async("wss://127.0.0.1/ws", stream).await.unwrap();
+    let frame = |kind, payload| Message::Text(serde_json::to_string(&SignalEnvelope::new(kind, payload)).unwrap().into());
+    ws.send(frame("auth_hello", json!({"channel_id":host.channel_id}))).await.unwrap();
+    let img = Avatar::checked("iVBORw0KGgo=", "image/png", None).unwrap();
+    let (tx, mut unexpected) = mpsc::unbounded_channel();
+    other.listen("room://avatar", move |_| { let _ = tx.send(()); });
+    sender.send_envelope(super::super::avatar::update_envelope(Some(&img))).unwrap();
+    tokio::time::timeout(Duration::from_secs(4), async {
+        loop {
+            let msg = ws.next().await.unwrap().unwrap();
+            let text = msg.to_text().unwrap();
+            let env: SignalEnvelope = serde_json::from_str(text).unwrap();
+            assert_ne!(env.msg_type, "avatar_data");
+            if env.msg_type == "room_state" {
+                assert!(!text.contains("data_base64") && !text.contains(&img.data_base64));
+                if env.payload["peers"].as_array().unwrap().iter().any(|p|
+                    p["peer_id"] == sender.local_peer_id() && p["avatar_hash"] == img.hash) { break; }
+            }
+        }
+        ws.send(frame("avatar_get", json!({"hash":img.hash}))).await.unwrap();
+        loop {
+            let msg = ws.next().await.unwrap().unwrap();
+            let env: SignalEnvelope = serde_json::from_str(msg.to_text().unwrap()).unwrap();
+            if env.msg_type == "avatar_data" {
+                assert_eq!(env.payload, json!(&img));
+                break;
+            }
+        }
+    }).await.unwrap();
+    assert!(tokio::time::timeout(Duration::from_millis(100), unexpected.recv()).await.is_err());
+    sender.shutdown().await;
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn saved_avatars_follow_membership_and_shared_hash_lifetime() {
+    use super::super::client::join_room_with_store;
+    let apps = [mock_app(), mock_app()];
+    let device = super::super::test_store(apps[1].handle());
+    let saved = device.save_avatar("iVBORw0KGgo=").unwrap();
+    let host = host(apps[0].handle()).await;
+    host.storage.save_avatar(&saved.data_base64).unwrap();
+    let (member, _) = join_room_with_store(apps[1].handle().clone(), Some(device.clone()),
+        host.invite_code.clone(), "Member".into(), None).await.unwrap();
+    async fn wait_for(host: &HostRuntime, hash: &str, count: usize) {
+        tokio::time::timeout(Duration::from_secs(4), async {
+            loop {
+                let snap = host.snapshot().await;
+                if snap.peers.iter().filter(|p| p.avatar_hash.as_deref() == Some(hash)).count() == count { break; }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await.unwrap();
+    }
+    wait_for(&host, &saved.hash, 2).await;
+    host.storage.clear_avatar().unwrap();
+    wait_for(&host, &saved.hash, 1).await;
+    assert!(host.avatar(&saved.hash).await.is_some());
+    let replacement = device.save_avatar("/9j/").unwrap();
+    wait_for(&host, &replacement.hash, 1).await;
+    assert!(host.avatar(&saved.hash).await.is_none());
+    member.shutdown().await;
+    wait_for(&host, &replacement.hash, 0).await;
+    assert!(host.avatar(&replacement.hash).await.is_none());
+    host.shutdown().await;
 }
 
 #[tokio::test]

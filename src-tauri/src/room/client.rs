@@ -23,6 +23,7 @@ use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 use uuid::Uuid;
 
 pub struct PeerRuntime {
+    avatars_enabled: std::sync::atomic::AtomicBool,
     pub(super) store: Option<Arc<JsonFileStorage>>,
     pub(super) friends: StdMutex<super::friend_signaling::PeerRequests>,
     pub(super) device_fp: Option<String>,
@@ -47,6 +48,9 @@ struct Outbound {
 }
 
 impl PeerRuntime {
+    pub(super) fn supports_avatars(&self) -> bool {
+        self.avatars_enabled.load(std::sync::atomic::Ordering::Acquire)
+    }
     pub(super) fn take_request(&self, id: &str) -> Result<Request, String> {
         let mut slot = self.incoming.lock().unwrap();
         if slot.as_ref().is_some_and(|(req, until)| req.handover_id == id && tokio::time::Instant::now() < *until) {
@@ -109,6 +113,7 @@ impl PeerRuntime {
 }
 
 pub struct HandshakeSuccess {
+    avatars_enabled: bool,
     pub assigned_peer_id: String,
     pub host_instance_id: String,
     pub password_protected: bool,
@@ -201,6 +206,7 @@ where
                             .and_then(|v| v.as_bool())
                             .unwrap_or(false);
                         return Ok(HandshakeSuccess {
+                            avatars_enabled: env.payload["capabilities"].as_array().is_some_and(|caps| caps.iter().any(|c| c == "avatars_v1")),
                             assigned_peer_id,
                             host_instance_id,
                             password_protected,
@@ -321,6 +327,7 @@ pub async fn join_room_with_store<R: tauri::Runtime>(
     };
 
     let runtime = Arc::new(PeerRuntime {
+        avatars_enabled: hs.avatars_enabled.into(),
         device_fp: identity.map(|id| id.fingerprint_sha256),
         friends: Default::default(),
         store, tls,
@@ -441,6 +448,7 @@ async fn supervise<R: tauri::Runtime>(
             match connect_with_timeout(runtime.tls.clone(), &invite, &nick, runtime.password.as_deref()).await {
                 Ok((next, hs)) => {
                     socket = next;
+                    runtime.avatars_enabled.store(hs.avatars_enabled, std::sync::atomic::Ordering::Release);
                     let (tx, next_rx) = mpsc::unbounded_channel();
                     rx = next_rx;
                     {
@@ -549,7 +557,33 @@ async fn drive_socket<R: tauri::Runtime>(
             }
         }
     };
-    tokio::select! { _ = writer => {}, _ = reader => {}, _ = heartbeat => {} }
+    let avatars = async {
+        if runtime.supports_avatars() {
+            if let Some(store) = &runtime.store {
+                let mut changes = store.subscribe_avatar_changes();
+                let mut last_hash = None;
+                let mut burst = 0;
+                loop {
+                    if let Ok(image) = super::avatar::read_local(store.clone()).await {
+                        let hash = image.as_ref().map(|a| a.hash.clone());
+                        if hash != last_hash {
+                            runtime.send_envelope(super::avatar::update_envelope(image.as_ref()))?;
+                            last_hash = hash;
+                            burst += 1;
+                            if burst == 3 {
+                                // Coalesce subsequent edits in the watch channel until the host window resets.
+                                tokio::time::sleep(Duration::from_secs(11)).await;
+                                burst = 0;
+                            }
+                        }
+                    }
+                    if changes.changed().await.is_err() { break; }
+                }
+            }
+        }
+        std::future::pending::<Result<(), String>>().await
+    };
+    tokio::select! { _ = writer => {}, _ = reader => {}, _ = heartbeat => {}, _ = avatars => {} }
 }
 
 async fn handle_peer_incoming<R: tauri::Runtime>(
@@ -585,6 +619,11 @@ async fn handle_peer_incoming<R: tauri::Runtime>(
             let mut snap = runtime.state.write().await;
             snap.host_instance_id = host_instance_id;
             emit_state(app, &snap);
+        }
+        "avatar_data" => {
+            if let Some(image) = super::avatar::check_payload(env.payload, true).await {
+                let _ = tauri::Emitter::emit(app, "room://avatar", &image);
+            }
         }
         "chat_msg" => {
             if let Ok(event) = serde_json::from_value::<super::ChatMessageEvent>(env.payload) {

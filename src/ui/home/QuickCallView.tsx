@@ -1,5 +1,6 @@
 import { useI18n, type Translator } from "../../i18n";
-import { useState } from "react";
+import { inviteModeError, type InviteError } from "../../session/inviteMode";
+import { useRef, useState } from "react";
 import { ListenPortField, parseListenPort } from "../ListenPortField";
 import type { NetworkAdapterInfo, RecentRoom } from "../../session/types";
 import {
@@ -57,7 +58,10 @@ export function QuickCallView({
   const [port, setPort] = useState("0");
   const [hostPassword, setHostPassword] = useState("");
   const [showHostPwd, setShowHostPwd] = useState(false);
-  const [inviteInput, setInviteInput] = useState("");
+  const joinLock = useRef(false);
+  const [joining, setJoining] = useState(false);
+  const [inviteInput, updateInviteInput] = useState("");
+  const [inviteError, setInviteError] = useState<InviteError>(null);
   const [joinPassword, setJoinPassword] = useState("");
   const [showJoinPwd, setShowJoinPwd] = useState(false);
 
@@ -71,13 +75,26 @@ export function QuickCallView({
     }
   };
 
+  function setInviteInput(code: string) {
+    setInviteError(null);
+    updateInviteInput(code);
+  }
+
   const join = async (code: string) => {
-    if (!code.trim()) return;
+    if (busy || joinLock.current || !code.trim()) return;
+    joinLock.current = true;
+    setJoining(true);
     try {
+      const error = await inviteModeError(code.trim(), "ephemeral");
+      setInviteError(error);
+      if (error) return;
       await onJoinRoom(code.trim(), joinPassword);
       setJoinPassword("");
     } catch {
       // error already surfaced by useSession
+    } finally {
+      joinLock.current = false;
+      setJoining(false);
     }
   };
 
@@ -182,7 +199,7 @@ export function QuickCallView({
 
               <button
                 type="submit"
-                disabled={busy}
+                disabled={busy || joining}
                 className="w-full py-2 px-4 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-accent-on text-[13px] font-medium transition-colors"
               >
                 {busy ? t("starting") : t("startAsHost")}
@@ -217,6 +234,7 @@ export function QuickCallView({
                       <input
                         type="text"
                         value={inviteInput}
+                        disabled={joining}
                         onChange={(e) => setInviteInput(e.target.value)}
                         placeholder={t("pasteLv2OrLv1InviteCode")}
                         className="w-full pl-9 pr-3 py-2 rounded-lg bg-elevated border border-border-subtle font-mono text-[12px] text-fg placeholder:text-fg-muted focus:outline-none focus:border-accent transition-colors"
@@ -254,13 +272,16 @@ export function QuickCallView({
                 </div>
               </div>
 
-              <button
-                type="submit"
-                disabled={busy || !inviteInput.trim()}
-                className="w-full py-2 px-4 rounded-lg bg-highest hover:bg-border-strong disabled:opacity-50 text-fg border border-border-subtle text-[13px] font-medium transition-colors"
-              >
-                {busy ? t("joining") : t("joinVoice")}
-              </button>
+              <div className="space-y-2">
+                <button
+                  type="submit"
+                  disabled={busy || joining || !inviteInput.trim()}
+                  className="w-full py-2 px-4 rounded-lg bg-highest hover:bg-border-strong disabled:opacity-50 text-fg border border-border-subtle text-[13px] font-medium transition-colors"
+                >
+                  {busy || joining ? t("joining") : t("joinVoice")}
+                </button>
+                {inviteError && <p role="alert" className="text-xs text-warn-text">{t(inviteError)}</p>}
+              </div>
             </form>
           </div>
 
@@ -295,11 +316,11 @@ export function QuickCallView({
                         {formatRelativeTime(room.last_used_at, t)}
                       </span>
                       {room.trusted_fingerprints?.some(fp => /^[0-9a-f]{64}$/i.test(fp)) && <span className="inline-flex items-center gap-1 text-[11px] text-online-text"><IconShield size={12}/>{t("trusted")}</span>}
-                      <button type="button" disabled={busy} onClick={() => setInviteInput(room.invite_code)}
+                      <button type="button" disabled={busy || joining} onClick={() => setInviteInput(room.invite_code)}
                         className="rounded-md px-2 py-1 text-[11px] text-fg-secondary hover:bg-highest">{t("fill")}</button>
                       <button
                         type="button"
-                        disabled={busy}
+                        disabled={busy || joining}
                         onClick={() => {
                           setInviteInput(room.invite_code);
                           void join(room.invite_code);
@@ -308,7 +329,7 @@ export function QuickCallView({
                       >
                         {t("reconnect")}
                       </button>
-                      <button type="button" aria-label={t("removeChannelFromRecentRooms", { channel: room.channel_id })} disabled={busy}
+                      <button type="button" aria-label={t("removeChannelFromRecentRooms", { channel: room.channel_id })} disabled={busy || joining}
                         onClick={() => void onRemoveRecentRoom(room.channel_id)} className="px-2 text-fg-muted hover:text-fg">×</button>
                     </div>
                   </div>

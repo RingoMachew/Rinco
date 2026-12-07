@@ -5,6 +5,7 @@ import { soundEffectsAudible, useSoundEffects } from "../voice/soundEffects";
 import { HandoverModal } from "./modals/HandoverModal";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toFriendlyError } from "../session/errorTranslator";
+import { useAvatars } from "../session/useAvatars";
 import { useSession } from "../session/useSession";
 import { useStressConfig } from "../session/useStressConfig";
 import { invoke } from "@tauri-apps/api/core";
@@ -91,6 +92,7 @@ export function RincoApp() {
     updateNickname,
   } = useSession();
 
+  const avatars = useAvatars(roomState);
   const toggleMuteRef = useRef<(fromShortcut: boolean) => void>(() => {});
   const handleShortcutToggle = useCallback((fromShortcut: boolean) => {
     toggleMuteRef.current(fromShortcut);
@@ -242,11 +244,16 @@ export function RincoApp() {
     const channelId = roomState.channel_id;
     setLocalChannels(previous => {
       const existing = previous.find(c => c.channelId === channelId);
-      if (existing?.name === name) return previous;
-      if (existing) return previous.map(c => c.channelId === channelId ? { ...c, name } : c);
-      return [...previous, { channelId, name, lastHostIp: "", lastPort: 0 }];
+      const inviteCode = roomState.invite_code || existing?.inviteCode;
+      const lastPort = parsePortFromListenAddr(roomState.listen_addr) || existing?.lastPort || 0;
+      const addr = roomState.listen_addr ?? "";
+      const lastHostIp = addr.slice(0, addr.includes(":") ? addr.lastIndexOf(":") : addr.length) || existing?.lastHostIp || "";
+      if (existing?.name === name && existing.inviteCode === inviteCode &&
+          existing.lastHostIp === lastHostIp && existing.lastPort === lastPort) return previous;
+      const updated = { ...existing, channelId, name, lastHostIp, lastPort, inviteCode };
+      return existing ? previous.map(c => c.channelId === channelId ? updated : c) : [...previous, updated];
     });
-  }, [roomState.active, roomState.mode, roomState.channel_id, roomState.channel_name]);
+  }, [roomState.active, roomState.mode, roomState.channel_id, roomState.channel_name, roomState.invite_code, roomState.listen_addr]);
   const latestChannels = useRef(localChannels);
   latestChannels.current = localChannels;
   const [isOnline, setIsOnline] = useState(() =>
@@ -344,11 +351,12 @@ export function RincoApp() {
     setActiveView({ kind: "quick-call" });
   };
 
-  const handleJoinQuickRoom = async (inviteCode: string, password: string) => {
+  const handleJoinInvite = async (inviteCode: string, password: string, showGlobalError = true) => {
     const snap = await joinRoom(
       inviteCode,
       settings.nickname || stress?.nickname || undefined,
       password || undefined,
+      showGlobalError,
     );
     if (snap.mode === "persistent") {
       setActiveView({ kind: "channel", channelId: snap.channel_id });
@@ -365,8 +373,7 @@ export function RincoApp() {
   ) => {
     if (startImmediately) {
       if (!selectedIp) {
-        setError(en.noAdapter);
-        return;
+        throw new Error(en.noAdapter);
       }
       const snap = await startHost(
         selectedIp,
@@ -379,6 +386,7 @@ export function RincoApp() {
         settings.strict_subnet_only,
         undefined,
         name,
+        false,
       );
       const item: LocalChannelItem = {
         channelId: snap.channel_id,
@@ -531,7 +539,6 @@ export function RincoApp() {
         nickname={settings.nickname}
         onSaveNickname={(n) => void handleSaveNickname(n)}
         themeId={themeId}
-        onToggleLanguage={() => void updateSettings({ language: language === "en" ? "zh-CN" : "en" })}
         onCycleTheme={handleCycleTheme}
         onOpenSettings={() => setSettingsOpen(true)}
       />
@@ -648,7 +655,7 @@ export function RincoApp() {
               onRestartIce={retryConnections}
             />
           ) : isViewingActiveQuickRoom || isViewingActiveChannel ? (
-            <VoiceRoomView chat={chat}
+            <VoiceRoomView chat={chat} avatars={avatars}
               friends={friends} friendBypass={friendBypass}
               latestReport={reports[0]?.id === dismissedReport ? undefined : reports[0]}
               reportUnavailable={reportUnavailable} onSendReport={sendMemberReport}
@@ -735,9 +742,9 @@ export function RincoApp() {
                 }
               }}
               onStartHost={handleStartQuickHost}
-              onJoinRoom={handleJoinQuickRoom}
+              onJoinRoom={handleJoinInvite}
               onRemoveRecentRoom={async id => { await removeRecentRoom(id); }}
-              recentRooms={recentRooms}
+              recentRooms={recentRooms.filter(room => room.mode === "ephemeral")}
             />
           )}
         </div>
@@ -807,6 +814,7 @@ export function RincoApp() {
         busy={busy}
         onClose={() => setCreateChannelOpen(false)}
         onCreate={handleCreatePersistentChannel}
+        onJoin={(code, password) => handleJoinInvite(code, password, false)}
       />
 
       <OutputDeviceLostModal

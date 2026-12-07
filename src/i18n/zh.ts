@@ -1,6 +1,18 @@
 import type { TranslationKey } from "./en.ts";
 
 export const zh: Record<TranslationKey, string> = {
+  manageChannels: "创建或加入频道",
+  joinChannel: "加入频道",
+  noMatchingChannels: "没有匹配的频道",
+  searchChannels: "搜索频道",
+  useJoinChannel: "这是固定频道邀请码。请点击侧栏「频道」旁的 +，选择「加入频道」。",
+  useQuickCall: "这是临时房邀请码。请前往「快速通话」加入。",
+  avatar: "头像",
+  uploadAvatar: "上传头像",
+  clearAvatar: "恢复默认头像",
+  invalidAvatar: "请选择可正常打开的图片。",
+  largeAvatar: "裁剪后的头像超过 48 KiB，请选择其他图片。",
+  avatarFailed: "头像更新失败，请重试。",
   soundUploaded: "已保存自定义进场音效。",
   hostLeavePrompt: "房间内还有其他成员。转交房主可让他们继续通话，直接离开将关闭房间。",
   leaveAnyway: "直接离开",

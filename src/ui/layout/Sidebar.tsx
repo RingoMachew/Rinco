@@ -42,7 +42,6 @@ interface SidebarProps {
   nickname: string;
   onSaveNickname: (next: string) => void;
   themeId: RincoThemeId;
-  onToggleLanguage: () => void;
   onCycleTheme: () => void;
   onOpenSettings: () => void;
   recentRooms?: RecentRoom[];
@@ -63,10 +62,12 @@ export function Sidebar({
   onSaveNickname,
   themeId,
   onCycleTheme,
-  onToggleLanguage,
   onOpenSettings,
 }: SidebarProps) {
-  const { language, t } = useI18n();
+  const { t } = useI18n();
+  const [query, setQuery] = useState("");
+  const term = query.trim().toLowerCase();
+  const visible = channels.filter(ch => ch.name.toLowerCase().includes(term) || ch.channelId.toLowerCase().includes(term));
   const [editingNick, setEditingNick] = useState(false);
   const [nickInput, setNickInput] = useState(nickname);
 
@@ -174,13 +175,16 @@ export function Sidebar({
               <button
                 type="button"
                 onClick={onOpenCreateChannel}
-                title={t("createPersistentChannel")}
+                title={t("manageChannels")}
                 className="w-5 h-5 inline-flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-elevated transition-colors"
               >
                 <IconPlus size={13} />
               </button>
             </div>
 
+            {channels.length > 0 && <input type="search" aria-label={t("searchChannels")} placeholder={t("searchChannels")}
+              value={query} onChange={e => setQuery(e.target.value)}
+              className="w-full rounded-md border border-border-subtle bg-base px-2.5 py-1.5 text-xs" />}
             {channels.length === 0 ? (
               <button
                 type="button"
@@ -189,8 +193,10 @@ export function Sidebar({
               >
                 {t("addALocalChannel")}
               </button>
+            ) : visible.length === 0 ? (
+              <p className="px-2.5 text-xs text-fg-muted">{t("noMatchingChannels")}</p>
             ) : (
-              channels.map((ch) => {
+              visible.map((ch) => {
                 const isSelected =
                   activeView.kind === "channel" &&
                   activeView.channelId === ch.channelId;
@@ -305,8 +311,6 @@ export function Sidebar({
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
-          <button type="button" onClick={onToggleLanguage} title={language === "en" ? "切换至简体中文" : "Switch to English"}
-            className="h-7 px-1 text-xs rounded-md text-fg-secondary hover:bg-elevated">{language === "en" ? "中文" : "EN"}</button>
           <button
             type="button"
             onClick={onCycleTheme}

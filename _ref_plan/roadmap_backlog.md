@@ -139,10 +139,10 @@
   - [x] **WP-3E.2（前端好友页面、房内双向添加、专属音量自动记忆、房主免密开关与双语接入 — 已验收通过）**：新增 `useFriends.ts`、`useFriendRequests.ts`、`FriendsView.tsx` 与 `friends.test.ts`，支持复制/添加 `rncf:` 名片、备注编辑、0%–200% 专属音量自动套用与 300ms 防抖持久化（含 revision 防回跳）、房内 `Friend` 徽标与双向请求提示条、房主免密开关实时同步及全量中英文词条；`npm test` 65/65、`npm run build`、`cargo test --offline` 62/62（共 **127 项**）全绿，已更新 `rinco.exe`。
 - [x] **WP-3F（实机 Bug 定点热修 — 已验收通过）**：修复进场音效被进房 `useEffect` 掐断、`setSinkId` 失败回退默认输出与 0.28 峰值增益、MP3/WAV 真实文件校验与显式上传按钮；修复休眠频道复用合法 `ch_<16 hex>` 消除幽灵频道并随 `room_state` 与交接同步 `channel_name`；压测 Bot 手动重连保留昵称；多人房房主点 Leave 弹出「转交房主 / 直接离开 / 取消」保护确认；休眠页窄窗截断与滚动适配；`npm test` 69/69、`npm run build`、`cargo test --offline` 64/64（共 **133 项**）全绿，已更新 `rinco.exe`。
 - [x] **WP-3G（房内实时文字聊天 + Unicode Emoji 表情面板 — 已验收通过）**：新增 `room/chat.rs`（`room_chat_v1`、500 Unicode 字符校验、每成员 5s/5 条滑动窗口限流、房主权威身份覆写、聊天正文零落盘零日志）、`useRoomChat.ts`（200 条 FIFO + 未读角标 + 离房/换房清空）、`ChatPanel.tsx`（含中文输入法 `isComposing`/`keyCode !== 229` 防误发、好友备注显示）与 `EmojiPicker.tsx`（48 个零依赖 Unicode 表情）；`npm test` 70/70、`npm run build`、`cargo test --offline` 66/66（共 **136 项**）全绿，已更新 `rinco.exe`。
-- [ ] **WP-3H+（待排期确认的功能与 UI 打磨池）**：
-  - **自定义头像上传与同步**：前端 `<canvas>` 自动裁剪压缩至 `128×128`（≤ 32–48 KiB），本地原子落盘并按头像哈希按需同步（不塞进高频 `room_state` 拖慢 10 人信令）；
+- [x] **WP-3H（频道整理与分离、语言下拉收口及自定义头像上传同步 — 已验收通过）**：快速通话限定临时房并拦截错贴频道码、侧栏新增按频道名/ID 搜索与双标签「创建/加入频道」弹窗、语言切换统一收口至 Settings 下拉框；新增 `storage/avatar.rs`（≤48 KiB PNG/JPEG/WebP 魔数校验 + 双槽位原子写 + 损坏自愈）、`room/avatar.rs`（`room_state` 仅带 64 位 SHA-256 哈希、按需单播拉取、背压保护与限流、离房/换图清缓存）、`session/avatarCrop.ts`（`128×128` 居中裁剪压缩）、`AvatarImage.tsx` 与 `AvatarSettings.tsx`；`npm test` 75/75、`npm run build`、`cargo test --offline` 70/70（共 **145 项**）全绿，已更新 `rinco.exe`。
+- [ ] **WP-3I+（待排期确认的功能与 UI 打磨池）**：
   - **放歌 / 共享系统直播音频**：走独立高音质音乐轨（关闭 3A 防音乐失真，支持本地音频文件播放 + WebView2 `getDisplayMedia` 系统/窗口音频共享），每位听众可独立调节共享音频音量；
-  - **UI 整理与频道分离**：语言切换收进 Settings 下拉框；快速通话仅限临时房，频道独立「创建 / 加入」界面并支持按频道名搜索；其余 UI 细节集中统一改版。
+  - **UI 细节集中打磨**：按用户后续反馈统一优化视觉细节。
 - [ ] **3–5 台真机（含低配机）实战游戏 1 小时压测**：监控 CPU、内存、游戏帧时间与网络抖动，彻底验证多路 UDP 语音流对游戏网络的影响（回应 #3 疑虑）。
 - [ ] **10 客户端实验负载压测（无 10 台真机时的标准解法）**：
   - **双机 1+9 跨 Radmin 等价压测法**：电脑 A（被测机）仅运行 **1 个真实客户端**（同时可开游戏测帧率与 CPU/内存）；电脑 B（压力发生器）多开 **5–9 个启用“虚拟合成音频源（Web Audio `OscillatorNode`/预录音频，不抢占麦克风）”的压测客户端**，经 Radmin VPN 连入同一房间。由于 Mesh 拓扑下被测机 A 承担的是 $N-1$ 条真实并发 WebRTC 连接与 9 路并发混音，**电脑 A 的 CPU/内存/网络包速率负载与真实 10 人开黑几乎 100% 等价**；
@@ -240,4 +240,5 @@
 | **2026-12-07** | 已推送 WP-3E.2 至 `origin/main`（`4772bee`）；实机复测定位 4 项问题并签发 **WP-3F（实机 Bug 定点热修）**；同时将新提出的 4 项体验需求（UI 整理与频道分离、房内文字聊天+Emoji、自定义头像上传、独立音轨放歌/共享直播音频）系统录入 `WP-3G+` 规划池。 |
 | **2026-12-07** | 完成 **WP-3F（实机 Bug 定点热修）验收通过**：修复进场音效播放生命周期与真实 MP3/WAV 校验、休眠频道 `channel_id` 复用与 `channel_name` 全员/交接同步、Bot 手动重连昵称保留、多人房主点 Leave 交接确认弹窗与休眠页窄窗滚动，`npm test` 69/69、`npm run build`、`cargo test --offline` 64/64（共 **133 项**）全绿，已更新 `rinco.exe`。 |
 | **2026-12-07** | 已推送 WP-3F 至 `origin/main`（`b0be37b`）；完成 **WP-3G（房内实时文字聊天 + Unicode Emoji 表情面板）验收通过**：新增 `room/chat.rs`、`useRoomChat.ts`、`ChatPanel.tsx`、`EmojiPicker.tsx` 与 `roomChat.test.ts`，`npm test` 70/70、`npm run build`、`cargo test --offline` 66/66（共 **136 项**）全绿，已更新 `rinco.exe`。 |
+| **2026-12-07** | 已推送 WP-3G 至 `origin/main`（`a6f83ab`）；完成 **WP-3H（频道整理与分离、语言下拉收口及自定义头像上传按需同步）验收通过**：新增 `storage/avatar.rs`、`room/avatar.rs`、`session/avatarCrop.ts`、`useAvatars.ts`、`AvatarImage.tsx`、`AvatarSettings.tsx` 与 `channelAvatar.test.ts`，`npm test` 75/75、`npm run build`、`cargo test --offline` 70/70（共 **145 项**）全绿，已更新 `rinco.exe`。 |
 | **2026-12-05** | 纳入长期规划：在 V1.0 封板后的演进路线中新增「模式 A：WebRTC 原生穿透（轻量公网信令中继 + 可配置 STUN/TURN）」，与模式 0 并存并为 V1.5 移动端提供跨外网基础。 |

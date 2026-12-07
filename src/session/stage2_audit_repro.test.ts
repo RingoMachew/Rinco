@@ -297,16 +297,17 @@ test("live language controls translate the room, open settings and existing erro
   assert.ok(hasText("SettingsModal", "Settings"));
   assert.ok(app.props(p => p.children === "Room is full"));
   const callIndex = app.calls.length;
-  await act(async () => findProps(screens.Sidebar, p => p.children === "中文").onClick());
+  const appearance = findProps(screens.SettingsModal, p => p.onClick &&
+    Children.toArray(p.children).some(el => isValidElement(el) && el.props.children === "Shortcuts & Theme"));
+  await act(async () => appearance.onClick());
+  await act(async () => findProps(screens.SettingsModal, p => p.value === "en" && p.onChange).onChange({target: {value: "zh-CN"}}));
   assert.equal(document.documentElement.lang, "zh-CN");
   assert.ok(hasText("VoiceRoomView", "转移房主"));
   assert.ok(hasText("SettingsModal", "设置"));
   assert.ok(app.props(p => p.children === "房间人数已满"));
   assert.equal(app.calls.filter(c => c.cmd === "cmd_save_settings").at(-1).args.settings.language, "zh-CN");
 
-  const appearance = findProps(screens.SettingsModal, p => p.onClick &&
-    Children.toArray(p.children).some(el => isValidElement(el) && el.props.children === "快捷键与外观"));
-  await act(async () => appearance.onClick());
+
   await act(async () => findProps(screens.SettingsModal, p => p.value === "zh-CN").onChange({ target: { value: "en" } }));
   assert.equal(document.documentElement.lang, "en");
   assert.ok(hasText("SettingsModal", "Appearance Theme"), "the same tab stays open");

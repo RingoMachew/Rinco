@@ -157,6 +157,7 @@ export function useSession() {
       strictSubnetOnly?: boolean,
       channelId?: string,
       channelName?: string,
+      showGlobalError = true,
     ) => {
       setBusy(true);
       setError(null);
@@ -181,7 +182,7 @@ export function useSession() {
         return snap;
       } catch (err) {
         const msg = String(err);
-        setError(msg);
+        if (showGlobalError) setError(msg);
         appendLog("error", "session", `启动房主失败: ${msg}`);
         throw err;
       } finally {
@@ -192,7 +193,7 @@ export function useSession() {
   );
 
   const joinRoom = useCallback(
-    async (inviteCode: string, nickname?: string, password?: string) => {
+    async (inviteCode: string, nickname?: string, password?: string, showGlobalError = true) => {
       setBusy(true);
       setError(null);
       setUnexpectedDisconnect(false);
@@ -214,7 +215,7 @@ export function useSession() {
         return snap;
       } catch (err) {
         const msg = String(err);
-        setError(msg);
+        if (showGlobalError) setError(msg);
         appendLog("error", "session", `加入房间失败: ${msg}`);
         throw err;
       } finally {

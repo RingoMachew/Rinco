@@ -37,6 +37,7 @@ pub struct ConnectedPeer {
 }
 
 pub struct HostState {
+    pub avatars: super::avatar::HostAvatars,
     pub host_chat_window: super::chat::ChatWindow,
     pub friend_requests: super::friend_signaling::HostRequests,
     pub pending_handover: Option<super::handover::PendingHandover>,
@@ -99,6 +100,7 @@ impl HostRuntime {
                 chat_window: Default::default(),
                 last_report: None,
                 summary: PeerSummary {
+                    avatar_hash: None,
                     device_fp,
                     peer_id,
                     role: "peer".to_string(),
@@ -169,6 +171,7 @@ impl HostRuntime {
     pub async fn remove_peer(&self, peer_id: &str) -> bool {
         let mut st = self.state.write().await;
         let removed = st.peers.remove(peer_id).is_some();
+        st.prune_avatars();
         if removed {
             st.friend_requests.forget(peer_id);
             st.generation += 1;
@@ -287,6 +290,7 @@ impl HostRuntime {
         let st = self.state.read().await;
         let (host_name, host_muted, host_deafened) = st.local_profile.clone();
         let mut peers = vec![PeerSummary {
+            avatar_hash: st.avatars.local_hash.clone(),
             device_fp: Some(self.device_fp.clone()),
             peer_id: self.local_peer_id.clone(),
             role: "host".to_string(),
@@ -393,6 +397,7 @@ impl HostRuntime {
         }
         let mut st = self.state.write().await;
         st.peers.clear();
+        st.avatars = Default::default();
         st.mesh_reports.clear();
     }
 }
@@ -456,16 +461,17 @@ pub async fn start_host_runtime<R: tauri::Runtime>(
         None
     };
 
+    let mut avatar_updates = storage.subscribe_avatar_changes();
     let identity_store = storage.clone();
     let san = bind_ip.clone();
-    let (device_fp, identity) = tokio::task::spawn_blocking(move || {
+    let (device_fp, identity, avatar) = tokio::task::spawn_blocking(move || {
         let device = identity_store.device_identity()?;
         let device_fp = device.fingerprint_sha256.clone();
         let identity = match cert_mode {
             CertMode::PersistentDevice => device,
             CertMode::Ephemeral => load_or_create_identity(cert_mode, Path::new("."), &[san])?,
         };
-        Ok::<_,String>((device_fp, identity))
+        Ok::<_,String>((device_fp, identity, identity_store.load_avatar().ok().flatten()))
     }).await.map_err(|e| e.to_string())??;
     let server_cfg = build_tls_server_config(&identity)?;
     let acceptor = TlsAcceptor::from(server_cfg);
@@ -513,6 +519,7 @@ pub async fn start_host_runtime<R: tauri::Runtime>(
         auth,
         rate_limiter,
         state: RwLock::new(HostState {
+            avatars: super::avatar::HostAvatars::new(avatar),
             host_chat_window: Default::default(),
             friend_requests: Default::default(),
             pending_handover: None,
@@ -625,6 +632,7 @@ pub async fn start_host_runtime<R: tauri::Runtime>(
                                     if let Some(abort_tx) = removed.abort_tx.take() {
                                         let _ = abort_tx.send(());
                                     }
+                                    st.prune_avatars();
                                     st.mesh_reports.remove(pid);
                                     for list in st.mesh_reports.values_mut() {
                                         list.retain(|p| p != pid);
@@ -689,6 +697,16 @@ pub async fn start_host_runtime<R: tauri::Runtime>(
 
     {
         let mut tasks = runtime.tasks.lock().await;
+        let avatar_host = runtime.clone();
+        let avatar_app = app.clone();
+        tasks.push(tokio::spawn(async move {
+            while avatar_updates.changed().await.is_ok() {
+                if let Ok(image) = super::avatar::read_local(avatar_host.storage.clone()).await {
+                    let active = *avatar_host.activated.borrow();
+                    avatar_host.set_avatar(active.then_some(&avatar_app), &avatar_host.local_peer_id, image).await;
+                }
+            }
+        }));
         tasks.push(accept_handle);
         tasks.push(host_ping_handle);
         tasks.push(net_watch_handle);
@@ -767,12 +785,20 @@ pub(crate) async fn handle_host_ws_stream<S, R: tauri::Runtime>(
 
     let (mut ws_sink, mut ws_source) = ws_stream.split();
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<SignalEnvelope>();
+    // Keep bulk replies bounded when the requester reads slowly.
+    let (avatar_tx, mut avatar_rx) = mpsc::channel::<Arc<crate::storage::avatar::Avatar>>(MAX_ROOM_MEMBERS * 2);
     let (abort_tx, mut abort_rx) = tokio::sync::oneshot::channel::<()>();
     let last_seen = Arc::new(StdMutex::new(Instant::now()));
 
     let app_write = app.clone();
     let write_task = tokio::spawn(async move {
-        while let Some(env) = out_rx.recv().await {
+        loop {
+            let env = tokio::select! {
+                biased;
+                Some(env) = out_rx.recv() => env,
+                Some(image) = avatar_rx.recv() => SignalEnvelope::new("avatar_data", json!(image.as_ref())),
+                else => break,
+            };
             if let Ok(text) = serde_json::to_string(&env) {
                 if let Err(e) = ws_sink.send(Message::Text(text.into())).await {
                     log_host(
@@ -791,6 +817,8 @@ pub(crate) async fn handle_host_ws_stream<S, R: tauri::Runtime>(
     let mut abort_tx_opt = Some(abort_tx);
     let auth_deadline = tokio::time::Instant::now() + auth_timeout;
     let remote_ip = remote_addr.ip();
+    let mut avatar_updates = super::avatar::AvatarWindow::new(3, Duration::from_secs(10));
+    let mut avatar_reads = super::avatar::AvatarWindow::new(MAX_ROOM_MEMBERS * 3, Duration::from_secs(5));
 
     loop {
         let msg_opt = if registered_peer_id.is_none() {
@@ -1109,6 +1137,30 @@ pub(crate) async fn handle_host_ws_stream<S, R: tauri::Runtime>(
                     let _ = runtime.route_friend(app, sender, &env).await;
                 }
             }
+            "avatar_put" | "avatar_clear" => {
+                if !avatar_updates.admit() { continue; }
+                if let Some(id) = registered_peer_id.as_deref() {
+                    let avatar = if env.msg_type == "avatar_put" {
+                        let Some(image) = super::avatar::check_payload(env.payload, false).await else { continue };
+                        Some(image)
+                    } else { None };
+                    runtime.set_avatar(app.as_ref(), id, avatar).await;
+                }
+            }
+            "avatar_get" => {
+                if !avatar_reads.admit() { continue; }
+                if let Some(hash) = env.payload["hash"].as_str() {
+                    if let Some(image) = runtime.avatar(hash).await {
+                        match avatar_tx.try_send(image) {
+                            Ok(()) => (),
+                            Err(mpsc::error::TrySendError::Full(_)) => log_host(
+                                app.as_ref(), "warn", "wss-server", "Avatar reply queue full.",
+                            ),
+                            Err(mpsc::error::TrySendError::Closed(_)) => break,
+                        }
+                    }
+                }
+            }
             "chat_msg" => {
                 if let Some(sender) = registered_peer_id.as_deref() {
                     let result = runtime.chat(app.as_ref(), sender, env.payload["text"].as_str().unwrap_or("")).await;
@@ -1238,6 +1290,7 @@ mod tests {
             auth: Arc::new(RoomAuthenticator::passwordless()),
             rate_limiter: Arc::new(IpRateLimiter::new()),
             state: RwLock::new(HostState {
+                avatars: Default::default(),
                 host_chat_window: Default::default(),
                 friend_requests: Default::default(),
                 pending_handover: None,
@@ -1427,6 +1480,7 @@ mod tests {
             auth,
             rate_limiter: Arc::new(IpRateLimiter::new()),
             state: RwLock::new(HostState {
+                avatars: Default::default(),
                 host_chat_window: Default::default(),
                 friend_requests: Default::default(),
                 pending_handover: None,
@@ -1621,6 +1675,7 @@ mod tests {
             auth: Arc::new(RoomAuthenticator::passwordless()),
             rate_limiter: Arc::new(IpRateLimiter::new()),
             state: RwLock::new(HostState {
+                avatars: Default::default(),
                 host_chat_window: Default::default(),
                 friend_requests: Default::default(),
                 pending_handover: None,

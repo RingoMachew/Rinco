@@ -92,6 +92,29 @@ async fn cmd_set_friends_bypass(state: State<'_, AppState>, enabled: bool) -> Re
     state.room.set_friends_bypass(enabled).await
 }
 
+#[tauri::command]
+async fn cmd_save_avatar(state: State<'_, AppState>, image_base64: String) -> Result<storage::avatar::Avatar, String> {
+    let store = state.storage.clone();
+    tokio::task::spawn_blocking(move || store.save_avatar(&image_base64)).await.map_err(|_| "Avatar storage unavailable.")?
+}
+
+#[tauri::command]
+async fn cmd_load_avatar(state: State<'_, AppState>) -> Result<Option<storage::avatar::Avatar>, String> {
+    let store = state.storage.clone();
+    tokio::task::spawn_blocking(move || store.load_avatar()).await.map_err(|_| "Avatar storage unavailable.")?
+}
+
+#[tauri::command]
+async fn cmd_clear_avatar(state: State<'_, AppState>) -> Result<(), String> {
+    let store = state.storage.clone();
+    tokio::task::spawn_blocking(move || store.clear_avatar()).await.map_err(|_| "Avatar storage unavailable.")?
+}
+
+#[tauri::command]
+async fn cmd_request_avatar(app: AppHandle, state: State<'_, AppState>, hash: String) -> Result<(), String> {
+    state.room.request_avatar(&app, hash).await
+}
+
 fn to_security_cert_mode(mode: CertModeSetting) -> CertMode {
     match mode {
         CertModeSetting::Ephemeral => CertMode::Ephemeral,
@@ -427,6 +450,10 @@ pub fn run() {
             cmd_respond_friend_request,
             cmd_set_friends_bypass,
             cmd_get_stress_config,
+            cmd_save_avatar,
+            cmd_load_avatar,
+            cmd_clear_avatar,
+            cmd_request_avatar,
             cmd_save_custom_sound,
             cmd_load_custom_sound,
             cmd_clear_custom_sound,
