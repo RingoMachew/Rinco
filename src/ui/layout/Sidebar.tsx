@@ -9,10 +9,12 @@ import {
   IconPlus,
   IconRefresh,
   IconSettings,
+  IconUsers,
 } from "../Icons";
 import { THEME_OPTIONS, type RincoThemeId } from "../theme";
 
 export type ActiveNavView =
+  | { kind: "friends" }
   | { kind: "quick-call" }
   | { kind: "channel"; channelId: string }
   | { kind: "diagnostics" };
@@ -27,6 +29,7 @@ export interface LocalChannelItem {
 }
 
 interface SidebarProps {
+  friendRequestCount: number;
   activeView: ActiveNavView;
   onSelectView: (view: ActiveNavView) => void;
   adapters: NetworkAdapterInfo[];
@@ -46,6 +49,7 @@ interface SidebarProps {
 }
 
 export function Sidebar({
+  friendRequestCount,
   activeView,
   onSelectView,
   adapters,
@@ -154,6 +158,11 @@ export function Sidebar({
               {roomState.active && roomState.mode === "ephemeral" && (
                 <span className="w-2 h-2 rounded-full bg-online" />
               )}
+            </button>
+            <button type="button" onClick={() => onSelectView({ kind: "friends" })}
+              className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-[13px] font-medium ${activeView.kind === "friends" ? "bg-highest text-fg" : "text-fg-secondary hover:bg-elevated"}`}>
+              <IconUsers size={15} /><span>{t("friends")}</span>
+              {friendRequestCount > 0 && <span className="ml-auto rounded-full bg-accent px-2 text-xs text-accent-on">{friendRequestCount}</span>}
             </button>
           </div>
 

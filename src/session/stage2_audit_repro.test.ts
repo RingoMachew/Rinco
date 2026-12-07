@@ -1,35 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createRequire } from "node:module";
 import { act, Children, createElement, isValidElement } from "react";
-import { createRoot } from "react-dom/client";
-import { buildSync } from "esbuild";
-import { emit } from "@tauri-apps/api/event";
-import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { mount, event, findProps, component, mountApp as handoverApp } from "./appTestHarness.mjs";
 import { useSession } from "./useSession.ts";
 import { useVoice } from "../voice/useVoice.ts";
 import { useSpeakingMembers } from "../voice/speaking.ts";
-
-// Null-rendering React host. Only the browser and IPC boundaries are simulated.
-function mount(t, read, ipc = () => []) {
-  const doc = Object.assign(new EventTarget(), { nodeType: 9 });
-  globalThis.window = Object.assign(new EventTarget(), {
-    document: doc, crypto: globalThis.crypto, HTMLIFrameElement: class {}, setInterval, clearInterval,
-  });
-  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-  const root = createRoot(Object.assign(new EventTarget(), { nodeType: 1, tagName: "DIV", ownerDocument: doc }));
-  mockIPC(ipc, { shouldMockEvents: true });
-  function Probe() { return read() ?? null; }
-  t.after(async () => {
-    await act(async () => root.unmount());
-    clearMocks();
-    delete globalThis.window;
-    delete globalThis.IS_REACT_ACT_ENVIRONMENT;
-  });
-  return () => act(async () => root.render(createElement(Probe)));
-}
-
-const event = (name, payload) => act(async () => { await emit(name, payload); });
 
 test("speaking sampler pauses while hidden, resumes on visibility and stops on leave", async t => {
   const doc = Object.assign(new EventTarget(), { hidden: false });
@@ -71,20 +46,6 @@ test("a finished room's transfer timeout stays out of the next room", async t =>
   await event("room://handover", { status: "rejected", handover_id: "transfer-A", reason: "Old room declined" });
   assert.equal(session.handoverState.statusMessage, "");
 });
-
-function findProps(node, predicate) {
-  if (!isValidElement(node)) return;
-  if (predicate(node.props)) return node.props;
-  return Children.toArray(node.props.children).map(child => findProps(child, predicate)).find(Boolean);
-}
-
-function component(path, name) {
-  const code = buildSync({ entryPoints: [path], write: false,
-    bundle: true, packages: "external", platform: "node", format: "cjs", jsx: "automatic" });
-  const mod = { exports: {} };
-  new Function("module", "exports", "require", code.outputFiles[0].text)(mod, mod.exports, createRequire(import.meta.url));
-  return mod.exports[name];
-}
 
 test("open handover picker keeps its sole eligible member selectable after a departure", async t => {
   const HandoverModal = component("src/ui/modals/HandoverModal.tsx", "HandoverModal");
@@ -177,52 +138,6 @@ test("Quick Call omits the Trusted label when history contains only a blank valu
   const badge = findProps(tree, p => Array.isArray(p.children) && p.children.includes("Trusted"));
   assert.equal(Boolean(badge), false, "Trusted shown for a blank fingerprint");
 });
-
-// Render the application hooks, navigation and actual modal form. Stub only desktop/media APIs.
-async function handoverApp(t, ipc = () => [], renderScreens) {
-  const App = component("src/ui/RincoApp.tsx", "RincoApp");
-  const Modal = component("src/ui/modals/HandoverModal.tsx", "HandoverModal");
-  const calls = [], tracks = [], connections = [];
-  let tree, dialog;
-  function Form(props) { dialog = Modal(props); return null; }
-  const render = mount(t, () => {
-    tree = App();
-    if (renderScreens) return createElement(tree.type, { language: tree.props.language }, renderScreens(tree));
-    const props = findProps(tree, p => typeof p.onRequest === "function");
-    dialog = null;
-    return props && createElement(Form, props);
-  }, (cmd, args) => {
-    calls.push({ cmd, args });
-    if (cmd === "cmd_request_handover") return "transfer";
-    if (cmd === "cmd_get_stress_config") return null;
-    return ipc(cmd, args);
-  });
-  globalThis.document = Object.assign(new EventTarget(), { documentElement: { setAttribute() {} }, createElement: () => ({ pause() {}, remove() {} }) });
-  globalThis.RTCPeerConnection = class {
-    constructor() { connections.push(this); }
-    connectionState = "new";
-    addTrack() { return { replaceTrack: async () => {} }; }
-    async getStats() { return new Map(); }
-    close() { this.connectionState = "closed"; }
-  };
-  Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: Object.assign(new EventTarget(), {
-    enumerateDevices: async () => [],
-    getUserMedia: async () => {
-      const track = { readyState: "live", stop() { this.readyState = "ended"; } };
-      tracks.push(track);
-      return { getAudioTracks: () => [track] };
-    },
-  }) });
-  t.after(() => { delete globalThis.document; delete globalThis.RTCPeerConnection; delete navigator.mediaDevices; });
-  await render();
-  const props = pred => findProps(tree, pred);
-  const idle = props(p => p.activeView).roomState;
-  const peer = (id, role, nickname) => ({ peer_id: id, role, nickname, capabilities: ["host_handover_v1"] });
-  const room = { ...idle, active: true, role: "host", mode: "persistent", host_instance_id: "old",
-    channel_id: "channel", local_peer_id: "a", peers: [peer("a", "host", "Alpha"), peer("b", "peer", "Bot-01")] };
-  const submit = () => act(async () => findProps(dialog, p => p.onSubmit).onSubmit({ preventDefault() {} }));
-  return { calls, props, tracks, connections, idle, room, submit, field: pred => findProps(dialog, pred) };
-}
 
 test("deleting a dormant channel clears both stores, protects the active room and returns to Quick Call", async t => {
   const app = await handoverApp(t);

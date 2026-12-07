@@ -1,6 +1,7 @@
 import { useI18n } from "../../i18n";
 import { useEffect, useState } from "react";
 import { SoundSettings } from "./SoundSettings";
+import { FriendBypassToggle, type FriendBypassProps } from "../friends/FriendBypassToggle";
 import type {
   AppSettings,
   CertModeSetting,
@@ -18,6 +19,7 @@ import { THEME_OPTIONS, type RincoThemeId } from "../theme";
 type SettingsTab = "audio" | "appearance" | "network";
 
 interface SettingsModalProps {
+  friendBypass: FriendBypassProps;
   open: boolean;
   onClose: () => void;
   settings: AppSettings;
@@ -41,6 +43,7 @@ interface SettingsModalProps {
 }
 
 export function SettingsModal({
+  friendBypass,
   open,
   onClose,
   settings,
@@ -508,6 +511,8 @@ export function SettingsModal({
                     </option>
                   </select>
                 </label>
+
+                <FriendBypassToggle {...friendBypass} />
 
                 <label className="flex items-center justify-between gap-4 px-3.5 py-3 rounded-lg bg-elevated border border-border-subtle cursor-pointer">
                   <div>

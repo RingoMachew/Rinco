@@ -7,6 +7,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toFriendlyError } from "../session/errorTranslator";
 import { useSession } from "../session/useSession";
 import { useStressConfig } from "../session/useStressConfig";
+import { invoke } from "@tauri-apps/api/core";
+import { useFriends } from "../session/useFriends";
+import { FriendsView } from "./friends/FriendsView";
 import { useSettings } from "../settings/useSettings";
 import { useCallMonitor } from "../voice/useCallMonitor";
 import { useVoice } from "../voice/useVoice";
@@ -157,6 +160,24 @@ export function RincoApp() {
     handoverState.migrationHost,
   );
 
+  const friends = useFriends(roomState, loaded, t, peerVolumes, setPeerVolume);
+  const [savingBypass, setSavingBypass] = useState(false);
+  const bypassInFlight = useRef(false);
+  const friendBypass = {
+    enabled: !!settings.allow_friends_password_bypass,
+    busy: savingBypass || !loaded,
+    onChange: async (enabled: boolean) => {
+      if (bypassInFlight.current || !loaded) return;
+      bypassInFlight.current = true;
+      setSavingBypass(true);
+      try {
+        await updateSettings({ allow_friends_password_bypass: enabled }, true);
+        if (roomState.active && roomState.role === "host")
+          await invoke("cmd_set_friends_bypass", { enabled });
+      } catch (err) { friends.onError(err); }
+      finally { bypassInFlight.current = false; setSavingBypass(false); }
+    },
+  };
   const soundsAudible = loaded && !outputDeviceLost &&
     soundEffectsAudible(settings.sound_effects_enabled, deafened, Boolean(stress?.syntheticAudio));
   const previewSound = useSoundEffects(roomState, soundsAudible, settings.custom_join_sound_name,
@@ -279,6 +300,7 @@ export function RincoApp() {
 
   const handleSaveNickname = async (nextNick: string) => {
     await updateSettings({ nickname: nextNick });
+    void friends.refreshCard();
     if (roomState.active) {
       await updateNickname(nextNick);
     }
@@ -485,6 +507,7 @@ export function RincoApp() {
     <I18nProvider language={language}>
     <div className="h-screen w-screen overflow-hidden flex bg-base text-fg">
       <Sidebar
+        friendRequestCount={friends.incomingRequests.length}
         activeView={activeView}
         onSelectView={view => { setOpenReports(false); setActiveView(view); }}
         adapters={adapters}
@@ -503,6 +526,10 @@ export function RincoApp() {
       />
 
       <main className="flex-1 flex flex-col min-w-0 min-h-0 relative bg-base">
+        {friends.friendFeedback && <div role={friends.hasError ? "alert" : "status"}
+          className={`flex items-center justify-between gap-3 border-b px-5 py-2 text-sm ${friends.hasError ? "bg-danger-surface border-danger-border text-danger-text" : "bg-elevated border-border-subtle"}`}>
+          <span>{friends.friendFeedback}</span><button onClick={friends.dismissFeedback}>{t("dismiss")}</button>
+        </div>}
         {stress?.syntheticAudio && <div className="px-5 py-1 text-xs bg-warn-surface text-warn-text">{t("stressModeSyntheticAudio")}</div>}
         {(handoverState.statusMessage || handoverState.pendingTarget || handoverState.working) && !handoverState.migration && (
           <div role={handoverState.statusError ? "alert" : "status"} className={`flex items-center justify-between border-b px-5 py-2 text-sm ${handoverState.statusError
@@ -586,7 +613,7 @@ export function RincoApp() {
         )}
 
         <div className="flex-1 min-h-0">
-          {activeView.kind === "diagnostics" ? (
+          {activeView.kind === "friends" ? <FriendsView model={friends} /> : activeView.kind === "diagnostics" ? (
             <DiagnosticsView reports={reports} openReports={openReports}
               onBackToRoom={() => {
                 if (roomState.active) setActiveView(roomState.mode === "persistent"
@@ -611,6 +638,7 @@ export function RincoApp() {
             />
           ) : isViewingActiveQuickRoom || isViewingActiveChannel ? (
             <VoiceRoomView
+              friends={friends} friendBypass={friendBypass}
               latestReport={reports[0]?.id === dismissedReport ? undefined : reports[0]}
               reportUnavailable={reportUnavailable} onSendReport={sendMemberReport}
               onDismissReport={() => setDismissedReport(reports[0]?.id ?? "")}
@@ -642,7 +670,7 @@ export function RincoApp() {
               sampleOutputAmplitude={sampleOutputAmplitude}
               onToggleMute={() => toggleMute(false)}
               onToggleDeafen={toggleDeafen}
-              onSetPeerVolume={setPeerVolume}
+              onSetPeerVolume={friends.changeRoomVolume}
               onSetMaxMembers={async (n) => {
                 try {
                   await setMaxMembers(n);
@@ -720,6 +748,7 @@ export function RincoApp() {
         />
       )}
       <SettingsModal
+        friendBypass={friendBypass}
         shortcutToggleCount={shortcutToggleCount}
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}

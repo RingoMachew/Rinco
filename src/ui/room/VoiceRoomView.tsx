@@ -30,8 +30,13 @@ import {
 import type { ThemeOption } from "../theme";
 import { WaveformChart } from "../WaveformChart";
 import { VoiceDock } from "./VoiceDock";
+import { FriendRequests } from "../friends/FriendsView";
+import { FriendBypassToggle, type FriendBypassProps } from "../friends/FriendBypassToggle";
+import type { FriendsState } from "../../session/useFriends";
 
 interface VoiceRoomViewProps {
+  friends: FriendsState;
+  friendBypass: FriendBypassProps;
   latestReport?: MemberReportEvent;
   reportUnavailable: boolean;
   onSendReport: (note: string, metrics: MemberReportMetrics) => Promise<void>;
@@ -75,6 +80,7 @@ interface VoiceRoomViewProps {
 const CAPACITY_OPTIONS = [2, 3, 4, 5, 6, 7, 8, 9, 10];
 
 export function VoiceRoomView({
+  friends, friendBypass,
   latestReport, reportUnavailable, onSendReport, onViewReports, onDismissReport,
   channelDisplayName,
   transferPending,
@@ -295,6 +301,10 @@ export function VoiceRoomView({
           </button>
         </div>
       </header>
+      {roomState.role === "host" && <div className="border-b border-border-subtle px-5 py-2">
+        <FriendBypassToggle {...friendBypass} />
+      </div>}
+      <FriendRequests model={friends} />
 
       {reportOpen && roomState.active && roomState.role === "peer" && <ReportIssueModal
         metrics={reportMetrics(stats, primaryRtt, mediaPath.status)} unavailable={reportUnavailable}
@@ -349,7 +359,10 @@ export function VoiceRoomView({
                 const pStats = peerStatsMap.get(peer.peer_id);
                 const rtt = isSelf ? primaryRtt : pStats?.rttMs ?? null;
                 const vol = peerVolumes[peer.peer_id] ?? 1.0;
-                const displayName = peer.nickname || peer.peer_id.slice(0, 8);
+                const friend = !isSelf && peer.device_fp ? friends.byFingerprint.get(peer.device_fp) : undefined;
+                const displayName = friend?.note || peer.nickname || peer.peer_id.slice(0, 8);
+                const canRequest = !isSelf && !friend && /^[0-9a-f]{64}$/.test(peer.device_fp ?? "") &&
+                  peer.device_fp !== friends.myCard?.device_fp && peer.capabilities.includes("friends_v1");
                 const isMicMuted = isSelf ? muted : peer.is_mic_muted;
                 const isDeaf = isSelf ? deafened : peer.is_deafened;
                 const isConnected = isSelf || pStats?.connectionState === "connected";
@@ -378,6 +391,7 @@ export function VoiceRoomView({
                             <span className="text-[13px] font-semibold text-fg truncate">
                               {displayName}
                             </span>
+                            {friend && <span className="rounded bg-online-subtle px-1.5 text-[10px] text-online-text">{t("friendBadge")}</span>}
                             {isSelf && (
                               <span className="text-[10px] px-1.5 py-0.5 rounded bg-elevated text-fg-muted">
                                 {t("you")}
@@ -393,6 +407,7 @@ export function VoiceRoomView({
                             )}
                           </div>
                           <div className="text-[11px] text-fg-muted font-mono truncate">
+                            {friend?.note && peer.nickname && <span>{peer.nickname} · </span>}
                             {isSelf
                               ? roomState.listen_addr || t("local")
                               : pStats?.connectionState || "connecting"}
@@ -417,6 +432,11 @@ export function VoiceRoomView({
                       </div>
                     </div>
 
+                    {canRequest && <button className="self-start rounded border border-border-subtle px-2 py-1 text-xs hover:bg-elevated disabled:opacity-50"
+                      disabled={roomState.signaling_reconnecting || friends.pendingOutgoingPeerIds.has(peer.peer_id)}
+                      onClick={() => void friends.sendFriendRequest(peer.peer_id)}>
+                      {t(friends.pendingOutgoingPeerIds.has(peer.peer_id) ? "friendPending" : "addFriend")}
+                    </button>}
                     {!isSelf ? (
                       <div className="flex items-center gap-2 pt-1 border-t border-border-subtle">
                         <IconVolume size={13} className="text-fg-muted shrink-0" />

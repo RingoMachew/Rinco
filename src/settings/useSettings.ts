@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import type { AppSettings } from "../session/types";
 
 const DEFAULT_SETTINGS: AppSettings = {
+  allow_friends_password_bypass: false,
   language: "en",
   sound_effects_enabled: true,
   custom_join_sound_name: null,
@@ -100,13 +101,23 @@ export function useSettings(
   }, [onMuteToggleShortcut]);
 
   const updateSettings = useCallback(
-    async (patch: Partial<AppSettings>) => {
+    async (patch: Partial<AppSettings>, requireSaved = false) => {
       const next = sanitizeSettings({ ...settings, ...patch });
       setSettings(next);
       try {
         await invoke("cmd_save_settings", { settings: next });
       } catch (err) {
         onLog?.("error", "settings", `保存配置失败: ${String(err)}`);
+        if (requireSaved) {
+          setSettings(prev => {
+            const rollback = { ...prev };
+            for (const key of Object.keys(patch) as (keyof AppSettings)[]) {
+              if (prev[key] === next[key]) Object.assign(rollback, { [key]: settings[key] });
+            }
+            return rollback;
+          });
+          throw err;
+        }
       }
       return next;
     },
