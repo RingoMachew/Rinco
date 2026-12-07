@@ -6,7 +6,7 @@ import type { VoiceEngine } from "./voiceEngine.ts";
 
 interface Notice { host_instance_id: string; peer_id: string; reason?: string; code?: string }
 
-export function useAudioShare(engine: VoiceEngine, room: RoomStateSnapshot) {
+export function useAudioShare(engine: VoiceEngine, room: RoomStateSnapshot, onRelease?: () => void) {
   const current = useRef(room);
   current.current = room;
   const draft = useRef<{track: MediaStreamTrack; source: AudioShareSource} | null>(null);
@@ -14,12 +14,13 @@ export function useAudioShare(engine: VoiceEngine, room: RoomStateSnapshot) {
   const [shareError, setShareError] = useState("");
   const [revision, update] = useState(0);
   const release = useCallback(() => {
+    onRelease?.();
     const track = draft.current?.track;
     draft.current = null;
     if (track && track !== attached.current) track.stop();
     attached.current = null;
     return engine.setSharedAudioTrack(null);
-  }, [engine]);
+  }, [engine, onRelease]);
 
   useEffect(() => {
     setShareError("");
@@ -85,8 +86,8 @@ export function useAudioShare(engine: VoiceEngine, room: RoomStateSnapshot) {
     if (previous && previous !== attached.current && previous !== track) previous.stop();
     const request = {source, track};
     draft.current = request;
-    track.addEventListener?.("ended", () => {
-      if (draft.current === request) void stopAudioShare().catch(() => setShareError("invalid_share_request"));
+    if (previous !== track) track.addEventListener?.("ended", () => {
+      if (draft.current?.track === track) void stopAudioShare().catch(() => setShareError("invalid_share_request"));
     }, {once:true});
     setShareError("");
     try {

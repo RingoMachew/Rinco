@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAudioShare } from "./useAudioShare.ts";
+import { useLocalAudioPlayer } from "./useLocalAudioPlayer.ts";
+import type { LocalAudioPlayer } from "./localAudioPlayer.ts";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
@@ -86,7 +88,14 @@ export function useVoice(
       onLog("error", "voice", String(err)));
   }, [syntheticAudio, toneHz, onLog]);
 
-  const share = useAudioShare(engineRef.current, roomState);
+  const playerRef = useRef<LocalAudioPlayer | null>(null);
+  const releasePlayer = useCallback(() => playerRef.current?.release(), []);
+  const share = useAudioShare(engineRef.current, roomState, releasePlayer);
+  const roomKey = JSON.stringify([roomState.active, roomState.channel_id, roomState.host_instance_id, roomState.local_peer_id, migrationHost]);
+  const player = useLocalAudioPlayer(roomKey, share, outputDeviceId, deafened || outputDeviceLost);
+  playerRef.current = player;
+  const [shareMix, setShareMix] = useState<Record<string, {volume?: number; muted?: boolean}>>({});
+  useEffect(() => { setShareMix({}); }, [roomKey]);
   const deafenNextJoin = useRef(false);
   const refreshDevices = useCallback(async () => {
     try {
@@ -379,6 +388,15 @@ export function useVoice(
 
   return {
     ...share,
+    player, shareMix,
+    setPeerShareVolume(id: string, volume: number) {
+      const applied = share.setPeerShareVolume(id, volume);
+      setShareMix(previous => ({...previous, [id]: {...previous[id], volume: applied}}));
+    },
+    setPeerShareMuted(id: string, value: boolean) {
+      share.setPeerShareMuted(id, value);
+      setShareMix(previous => ({...previous, [id]: {...previous[id], muted: value}}));
+    },
     deafenNextJoin,
     muted,
     deafened,

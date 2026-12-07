@@ -39,9 +39,12 @@ import { FriendBypassToggle, type FriendBypassProps } from "../friends/FriendByp
 import type { FriendsState } from "../../session/useFriends";
 
 import { ChatPanel } from "./ChatPanel";
+import { AudioSharePanel, type ShareControls } from "./AudioSharePanel";
 import type { RoomChat } from "../../session/useRoomChat";
 
 interface VoiceRoomViewProps {
+  shareControls: ShareControls;
+  onBlockShare: (id: string, blocked: boolean) => void;
   channelPicture?: string;
   onPicture: (data: string | null) => Promise<void>;
   avatars: Map<string, string>;
@@ -93,6 +96,7 @@ const CAPACITY_OPTIONS = [2, 3, 4, 5, 6, 7, 8, 9, 10];
 
 export function VoiceRoomView({
   avatars, chat, friends, friendBypass,
+  shareControls, onBlockShare,
   latestReport, reportUnavailable, onSendReport, onViewReports, onDismissReport,
   channelDisplayName, channelPicture, onPicture, onShowCount,
   transferPending,
@@ -130,6 +134,9 @@ export function VoiceRoomView({
 }: VoiceRoomViewProps) {
   const { language, t } = useI18n();
   const [reportOpen, setReportOpen] = useState(false);
+  const [showShare, setShowShare] = useState(false);
+  const supportsShare = roomState.role === "host" || !!roomState.audio_share;
+  const sharingCount = roomState.audio_share?.active_sharers.length ?? 0;
   const speaking = useSpeakingMembers(roomState, muted, sampleMemberAmplitude);
   useEffect(() => { setReportOpen(false); }, [
     roomState.host_instance_id, roomState.channel_id, roomState.local_peer_id, roomState.active,
@@ -293,6 +300,11 @@ export function VoiceRoomView({
             </button>
           )}
 
+          {supportsShare && <button type="button" aria-expanded={showShare} aria-controls="audio-share-panel"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle px-2 py-1.5 text-xs"
+            onClick={() => setShowShare(value => !value)}>{t("shareAudio")}
+            {sharingCount > 0 && <span className="rounded-full bg-online-subtle px-1.5 text-online-text">{sharingCount}</span>}
+          </button>}
           {supportsChat && <button type="button" onClick={chat.toggle} aria-expanded={chat.chatOpen}
             className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle px-2 py-1.5 text-xs text-fg">
             <IconMessage size={14} />{t("roomChat")}
@@ -309,6 +321,7 @@ export function VoiceRoomView({
           </button>
         </div>
       </header>
+      {showShare && supportsShare && <AudioSharePanel key={roomState.host_instance_id} room={roomState} friends={friends} controls={shareControls}/>}
       {isPersistent && roomState.role === "host" && <div className="flex flex-wrap items-center gap-4 border-b border-border-subtle px-5 py-2 text-xs">
         <AvatarSettings channel src={channelPicture} onSave={onPicture}/>
         <label className="flex items-center gap-2"><input type="checkbox" checked={roomState.show_member_count !== false}
@@ -450,6 +463,11 @@ export function VoiceRoomView({
                       disabled={roomState.signaling_reconnecting || friends.pendingOutgoingPeerIds.has(peer.peer_id)}
                       onClick={() => void friends.sendFriendRequest(peer.peer_id)}>
                       {t(friends.pendingOutgoingPeerIds.has(peer.peer_id) ? "friendPending" : "addFriend")}
+                    </button>}
+                    {roomState.role === "host" && !isSelf && <button type="button"
+                      className="self-start rounded border border-border-subtle px-2 py-1 text-xs hover:bg-elevated"
+                      onClick={() => onBlockShare(peer.peer_id, !roomState.audio_share?.blocked_peer_ids.includes(peer.peer_id))}>
+                      {t(roomState.audio_share?.blocked_peer_ids.includes(peer.peer_id) ? "allowShare" : "blockShare")}
                     </button>}
                     {!isSelf ? (
                       <div className="flex items-center gap-2 pt-1 border-t border-border-subtle">

@@ -91,6 +91,7 @@ export function RincoApp() {
     retrySignaling,
     handoverState, requestHandover, acceptHandover, rejectHandover, completeHandoverJoin, dismissHandover,
     setMaxMembers,
+    setAudioSharePolicy, setPeerAudioShareBlocked, stopPeerAudioShare,
     updateNickname,
   } = useSession();
 
@@ -129,6 +130,7 @@ export function RincoApp() {
     deafened,
     peerVolumes,
     shortcutToggleCount,
+    player, shareMix, shareError, setPeerShareVolume, setPeerShareMuted,
     inputDevices,
     outputDevices,
     inputDeviceLost,
@@ -701,6 +703,8 @@ export function RincoApp() {
             />
           ) : isViewingActiveQuickRoom || isViewingActiveChannel ? (
             <VoiceRoomView channelPicture={pictures.images.get(roomState.channel_id)}
+              shareControls={{player, shareMix, shareError, setPeerShareVolume, setPeerShareMuted, setAudioSharePolicy, stopPeerAudioShare}}
+              onBlockShare={(id, blocked) => void setPeerAudioShareBlocked(id, blocked).catch(err => setError(String(err)))}
               onPicture={data => pictures.change(roomState.channel_id, data)}
               onShowCount={show => void invoke("cmd_set_show_member_count", {show}).catch(err => setError(String(err)))}
               chat={chat} avatars={avatars}

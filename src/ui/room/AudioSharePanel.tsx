@@ -1,0 +1,105 @@
+import { useRef, useState } from "react";
+import { useI18n } from "../../i18n";
+import { toFriendlyError } from "../../session/errorTranslator";
+import type { RoomStateSnapshot } from "../../session/types";
+import type { useSession } from "../../session/useSession";
+import type { useFriends } from "../../session/useFriends";
+import type { useVoice } from "../../voice/useVoice";
+
+export type ShareControls = Pick<ReturnType<typeof useVoice>,
+  "player" | "shareMix" | "shareError" | "setPeerShareVolume" | "setPeerShareMuted"> &
+  Pick<ReturnType<typeof useSession>, "setAudioSharePolicy" | "stopPeerAudioShare">;
+
+function time(seconds: number) {
+  return [Math.floor(seconds / 60), Math.floor(seconds % 60)].map(n => String(n).padStart(2, "0")).join(":");
+}
+
+export function AudioSharePanel({room, friends, controls}: {
+  room: RoomStateSnapshot; friends: ReturnType<typeof useFriends>; controls: ShareControls;
+}) {
+  const {language, t} = useI18n();
+  const picker = useRef<HTMLInputElement>(null);
+  const [error, setError] = useState("");
+  function manage(action: Promise<void>) {
+    setError("");
+    void action.catch(err => setError(String(err)));
+  }
+  const {player} = controls;
+  const policy = room.audio_share;
+  const host = room.role === "host";
+  const active = policy?.active_sharers ?? [];
+  const local = active.some(s => s.peer_id === room.local_peer_id) || player.sharing;
+  const message = error || controls.shareError;
+  const button = "rounded border border-border-subtle bg-elevated px-2 py-1 hover:bg-highest disabled:opacity-40";
+  return <section id="audio-share-panel" aria-label={t("shareAudio")}
+    className="max-h-[35vh] shrink-0 overflow-y-auto border-b border-border-subtle bg-surface px-5 py-3 text-xs text-fg">
+    <div className="grid gap-4 md:grid-cols-2">
+      <div className="space-y-2">
+        <h2 className="font-semibold">{t("activeShares")}</h2>
+        {!active.length && <p className="text-fg-muted">{t("noShares")}</p>}
+        {active.map(s => {
+          const peer = room.peers.find(p => p.peer_id === s.peer_id);
+          const name = friends.byFingerprint.get(peer?.device_fp ?? "")?.note || peer?.nickname || s.peer_id;
+          const mix = controls.shareMix[s.peer_id];
+          const volume = mix?.volume ?? 1;
+          const self = s.peer_id === room.local_peer_id;
+          return <div key={s.peer_id} className="space-y-1 border-b border-border-subtle pb-2">
+            <p className="break-words"><strong>{name}</strong> · {t(s.source === "file" ? "fileSource" : "appSource")} · {s.title}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              {self ? <><span>{t("youShare")}</span><button className={button} onClick={() => player.stop()}>{t("stopShare")}</button></> : <>
+                <input type="range" min="0" max="2" step=".05" aria-label={t("shareVolumeFor", {name})}
+                  value={volume} onChange={e => controls.setPeerShareVolume(s.peer_id, Number(e.target.value))}/>
+                <span>{Math.round(volume * 100)}%</span>
+                <button className={button} aria-pressed={!!mix?.muted}
+                  onClick={() => controls.setPeerShareMuted(s.peer_id, !mix?.muted)}>{t(mix?.muted ? "unmuteShare" : "muteShare")}</button>
+                {host && <button className={button} onClick={() => manage(controls.stopPeerAudioShare(s.peer_id))}>{t("stopShare")}</button>}
+              </>}
+            </div>
+          </div>;
+        })}
+        {host && <fieldset className="flex flex-wrap items-center gap-2">
+          <legend className="mb-1 font-semibold">{t("sharePolicy")}</legend>
+          <select className={button} aria-label={t("sharePolicy")} value={policy?.allow_all === false ? "host" : "all"}
+            onChange={e => manage(controls.setAudioSharePolicy(e.target.value === "all", policy?.max_concurrent ?? 1))}>
+            <option value="all">{t("shareAll")}</option><option value="host">{t("shareHost")}</option>
+          </select>
+          <label>{t("shareSlots")} <select className={button} value={policy?.max_concurrent ?? 1}
+            onChange={e => manage(controls.setAudioSharePolicy(policy?.allow_all !== false, Number(e.target.value)))}>
+            {Array.from({length:room.max_members}, (_, i) => <option key={i} value={i+1}>{i+1}</option>)}
+          </select></label>
+        </fieldset>}
+      </div>
+      <div className="min-w-0 space-y-2">
+        <div className="flex flex-wrap items-center gap-2"><h2 className="font-semibold">{t("localMusic")}</h2>
+          <input hidden type="file" multiple accept="audio/*" ref={picker} onChange={e => {
+            player.add(Array.from(e.target.files ?? [])); e.target.value = "";
+          }}/>
+          <button className={button} onClick={() => picker.current?.click()}>{t("addAudio")}</button>
+          {player.current && <button className={button} onClick={() => player.clear()}>{t("clearPlaylist")}</button>}
+          <button className={button} disabled={!local && (!player.current || room.signaling_reconnecting)}
+            onClick={() => local ? player.stop() : player.start()}>{t(local ? "stopShare" : "startMusic")}</button>
+        </div>
+        {player.current && <>
+          <p className="truncate font-medium">{player.current.title}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <button className={button} disabled={player.index === 0} onClick={() => player.select(player.index - 1)}>{t("prevSong")}</button>
+            <button className={button} onClick={() => player.playing ? player.pause() : void player.play()}>{t(player.playing ? "pauseSong" : "playSong")}</button>
+            <button className={button} disabled={player.index + 1 >= player.queue.length} onClick={() => player.select(player.index + 1)}>{t("nextSong")}</button>
+            <input type="range" aria-label={t("songPosition")} min="0" max={player.duration} step=".1" value={player.position}
+              onChange={e => player.seek(Number(e.target.value))}/>
+            <span className="tabular-nums">{time(player.position)} / {time(player.duration)}</span>
+          </div>
+          <label className="flex items-center gap-2">{t("monitorVolume")}
+            <input type="range" min="0" max="2" step=".05" value={player.volume} onChange={e => player.setVolume(Number(e.target.value))}/>
+            {Math.round(player.volume * 100)}%
+          </label>
+          <ol className="max-h-24 overflow-auto">{player.queue.map((item,i) => <li className="flex gap-2" key={item.url}>
+            <button className="truncate text-left" aria-current={i === player.index} onClick={() => player.select(i,true)}>{item.title}</button>
+            <button aria-label={t("removeSong",{name:item.title})} onClick={() => player.remove(i)}>×</button>
+          </li>)}</ol>
+        </>}
+      </div>
+    </div>
+    {(message || player.error) && <p className="mt-2 text-warn-text" role="alert">{message ? toFriendlyError(message, language).title : t(player.error!)}</p>}
+  </section>;
+}
