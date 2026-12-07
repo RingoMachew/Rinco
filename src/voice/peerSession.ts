@@ -175,7 +175,7 @@ export class PeerSession {
         .map(section => /^a=mid:([^\s]+)/m.exec(section)?.[1]);
       const mid = event.transceiver?.mid;
       if (mid != null && audioMids.indexOf(mid) > 0) {
-        if (mid !== audioMids[1] || !this.remoteAudio) return;
+        if (!this.remoteAudio) return;
         this.sharePlayback?.dispose();
         this.sharePlayback = new SharePlayback(this.host, () =>
           this.host.getEffectiveOutputGain(this.shareAuthorized && !this.shareMuted ? this.shareVolume : 0));
@@ -384,11 +384,19 @@ export class PeerSession {
   }
 
   public async setSharedAudioTrack(track: MediaStreamTrack | null) {
-    if (this.shareSender) {
-      await this.shareSender.replaceTrack(track);
-    } else if (track) {
-      this.shareSender = this.pc.addTrack(track, new MediaStream([track]));
+    if (!this.shareSender && track) {
+      const reusable = this.pc.getTransceivers?.()
+        .filter(t => t.receiver.track.kind === "audio")
+        .slice(1)
+        .find(t => t.sender !== this.sender && !t.sender.track && t.direction !== "stopped");
+      if (!reusable) {
+        this.shareSender = this.pc.addTrack(track, new MediaStream([track]));
+        return;
+      }
+      reusable.direction = "sendrecv";
+      this.shareSender = reusable.sender;
     }
+    await this.shareSender?.replaceTrack(track);
   }
 
   public setShareOutput(volume: number, muted: boolean, authorized: boolean) {

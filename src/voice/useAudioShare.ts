@@ -14,9 +14,9 @@ export function useAudioShare(engine: VoiceEngine, room: RoomStateSnapshot, onRe
   const [shareError, setShareError] = useState("");
   const [revision, update] = useState(0);
   const release = useCallback(() => {
-    onRelease?.();
     const track = draft.current?.track;
     draft.current = null;
+    onRelease?.();
     if (track && track !== attached.current) track.stop();
     attached.current = null;
     return engine.setSharedAudioTrack(null);

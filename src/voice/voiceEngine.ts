@@ -163,8 +163,20 @@ export class VoiceEngine {
     const old = this.sharedTrack;
     this.sharedTrack = track;
     if (old && old !== track) old.stop();
-    await Promise.all([...this.sessions].map(([id, session]) =>
-      session.setSharedAudioTrack(this.shareCapable && !this.shareCapable.has(id) ? null : track)));
+    const peers = [...this.sessions].map(([id, session]) => ({
+      id, session, capable: this.shareCapable?.has(id) ?? true,
+    }));
+    const results = await Promise.allSettled(peers.map(({session, capable}) =>
+      session.setSharedAudioTrack(capable ? track : null)));
+    let capableFailures = 0;
+    results.forEach((result, index) => {
+      if (result.status === "fulfilled") return;
+      const {id, capable} = peers[index];
+      if (capable) capableFailures++;
+      this.callbacks.onLog("warn", "voice", `[${id}] Shared audio sender unavailable`);
+    });
+    if (capableFailures && capableFailures === peers.filter(p => p.capable).length)
+      throw new Error("invalid_share_request");
   }
 
   public setPeerShareVolume(id: string, volume: number) {

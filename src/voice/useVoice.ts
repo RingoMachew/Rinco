@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { AppAudioCapture } from "./appAudioCapture.ts";
 import { useAudioShare } from "./useAudioShare.ts";
 import { useLocalAudioPlayer } from "./useLocalAudioPlayer.ts";
 import type { LocalAudioPlayer } from "./localAudioPlayer.ts";
@@ -89,10 +90,24 @@ export function useVoice(
   }, [syntheticAudio, toneHz, onLog]);
 
   const playerRef = useRef<LocalAudioPlayer | null>(null);
-  const releasePlayer = useCallback(() => playerRef.current?.release(), []);
+  const captureRef = useRef<AppAudioCapture | null>(null);
+  const releasePlayer = useCallback(() => {
+    playerRef.current?.release();
+    void captureRef.current?.release();
+  }, []);
   const share = useAudioShare(engineRef.current, roomState, releasePlayer);
   const roomKey = JSON.stringify([roomState.active, roomState.channel_id, roomState.host_instance_id, roomState.local_peer_id, migrationHost]);
   const player = useLocalAudioPlayer(roomKey, share, outputDeviceId, deafened || outputDeviceLost);
+  const [, changed] = useReducer(n => n + 1, 0);
+  const {startAudioShare, stopAudioShare} = share;
+  const appCapture = useMemo(() => new AppAudioCapture({
+    changed, publish: (track, title) => startAudioShare("app", track, title), stopShare: stopAudioShare,
+  }), [startAudioShare, stopAudioShare]);
+  captureRef.current = appCapture;
+  useEffect(() => {
+    appCapture.error = "";
+    return () => {void appCapture.release();};
+  }, [appCapture, roomKey]);
   playerRef.current = player;
   const [shareMix, setShareMix] = useState<Record<string, {volume?: number; muted?: boolean}>>({});
   useEffect(() => { setShareMix({}); }, [roomKey]);
@@ -388,7 +403,7 @@ export function useVoice(
 
   return {
     ...share,
-    player, shareMix,
+    player, appCapture, shareMix,
     setPeerShareVolume(id: string, volume: number) {
       const applied = share.setPeerShareVolume(id, volume);
       setShareMix(previous => ({...previous, [id]: {...previous[id], volume: applied}}));

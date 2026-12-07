@@ -188,8 +188,8 @@ export class LocalAudioPlayer {
     this.actions.changed();
   }
   stop() {
-    this.release();
     void this.actions.stop().catch(() => { this.error = "invalid_share_request"; this.actions.changed(); });
+    this.release();
   }
   release() {
     this.sharing = false;

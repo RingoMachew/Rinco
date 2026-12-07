@@ -56,8 +56,8 @@ export function mungeOpusLowLatencySdp(sdp: string, enabled: boolean): string {
     if (sections.length === 1 && !section.startsWith("m=")) return enabled ? mungeAudioSection(section, false) : section;
     if (!section.startsWith("m=audio ")) return section;
     audioIndex++;
-    if (audioIndex === 2 || (audioIndex === 1 && enabled)) return mungeAudioSection(section, audioIndex === 2);
-    return section;
+    if (audioIndex === 1 && !enabled) return section;
+    return mungeAudioSection(section, audioIndex >= 2);
   }).join("");
 }
 

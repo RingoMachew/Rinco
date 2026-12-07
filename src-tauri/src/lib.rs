@@ -20,9 +20,27 @@ use storage::{
 use tauri::{AppHandle, Manager, State};
 
 pub struct AppState {
+    capture: desktop::audio_capture::AppAudioCaptureManager,
     pub storage: Arc<JsonFileStorage>,
     pub room: Arc<RoomManager>,
     pub shortcuts: Arc<ShortcutManager>,
+}
+
+#[tauri::command]
+async fn cmd_list_audio_capture_targets() -> Result<Vec<desktop::audio_capture::AudioCaptureTarget>, String> {
+    tauri::async_runtime::spawn_blocking(desktop::audio_capture::list).await
+        .map_err(|_| "app_audio_capture_failed")?.map_err(str::to_owned)
+}
+
+#[tauri::command]
+async fn cmd_start_app_audio_capture(state: State<'_, AppState>, pid: u32,
+    channel: tauri::ipc::Channel<tauri::ipc::InvokeResponseBody>) -> Result<(),String> {
+    state.capture.start(pid, channel).await
+}
+
+#[tauri::command]
+async fn cmd_stop_app_audio_capture(state: State<'_, AppState>) -> Result<(),String> {
+    state.capture.stop().await
 }
 
 #[tauri::command]
@@ -331,6 +349,7 @@ async fn cmd_retry_signaling(state: State<'_, AppState>) -> Result<(), String> {
 
 #[tauri::command]
 async fn cmd_stop_room(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    state.capture.stop().await?;
     state.room.stop_session(&app).await
 }
 
@@ -484,6 +503,7 @@ pub fn run() {
 
             app.manage(Mutex::new(config));
             app.manage(AppState {
+                capture: desktop::audio_capture::AppAudioCaptureManager::new(),
                 storage,
                 room,
                 shortcuts,
@@ -492,6 +512,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            cmd_list_audio_capture_targets, cmd_start_app_audio_capture, cmd_stop_app_audio_capture,
             cmd_get_my_friend_card,
             cmd_load_friends,
             cmd_add_friend_by_card,
@@ -546,6 +567,9 @@ pub fn run() {
         .run(|_app, _event| {
             #[cfg(target_os = "windows")]
             if matches!(_event, tauri::RunEvent::Exit) {
+                if let Some(state) = _app.try_state::<AppState>() {
+                    let _ = tauri::async_runtime::block_on(state.capture.stop());
+                }
                 desktop::power::stop_power_monitor(_app);
             }
         });

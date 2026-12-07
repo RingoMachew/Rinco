@@ -12,7 +12,8 @@ export function toFriendlyError(raw: string, lang: AppLanguage = "en"): Friendly
   const lower = raw.toLowerCase();
   const message = raw.replace(/^Error: /, "");
   for (const code of ["share_host_only", "share_blocked", "share_limit_reached", "invalid_share_request",
-    "share_host_stopped", "share_limit_reduced"] as const) {
+    "share_host_stopped", "share_limit_reduced", "invalid_capture_target",
+    "app_audio_unsupported", "app_audio_capture_failed"] as const) {
     if (message === code) return {title: translate(lang, code), detail: "", suggestion: "", raw};
   }
   if ([en.noAdapterHint, en.noAdapter, en.missingChannelInvite, en.removeChannelFailed].some(text => text === message)) {

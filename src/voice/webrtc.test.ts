@@ -5,6 +5,7 @@ import { speakingUntil } from "./speaking.ts";
 import type { RoomStateSnapshot, VoiceStatsSnapshot } from "../session/types.ts";
 import { evaluateMediaPath } from "./mediaPath.ts";
 import { mungeOpusLowLatencySdp, VoiceEngine } from "./webrtc.ts";
+import { SharePlayback } from "./sharePlayback.ts";
 
 class FakeTrack {
   id = "track-1";
@@ -885,4 +886,57 @@ test("sharing adds one sender per capable peer and replaces only its track acros
   assert.equal(fakeTrack.readyState,"live");
   assert.equal(b.connectionState,"connected");
   assert.equal(FakePeerConnection.instances.length,3);
+});
+
+test("glare reuses a remote share transceiver and routes a third audio MID to shared playback", async t => {
+  const {fakeTrack} = setupGlobals(0);
+  globalThis.document = {createElement: () => ({pause(){}, remove(){}})};
+  t.after(() => { delete globalThis.document; });
+  let received;
+  t.mock.method(SharePlayback.prototype,"attach",async track => { received = track; });
+  const engine = new VoiceEngine({onLog(){}, onStats(){}});
+  t.after(() => engine.dispose());
+  await engine.syncPeers("a",["b"],1,null);
+  const [pc] = FakePeerConnection.instances;
+  const local = Object.assign(new FakeTrack(),{kind:"audio"});
+  const remote = Object.assign(new FakeTrack(),{kind:"audio"});
+  const receiver = {track:remote};
+  const reserved = {mid:"music",sender:{track:null, async replaceTrack(track){this.track = track;}},receiver,direction:"recvonly"};
+  pc.getTransceivers = () => [{mid:"mic",sender:pc.senders[0],receiver},reserved];
+  const sdp = ["mic","music","collision"].map(mid =>
+    "m=audio 9 RTP/AVP 111\r\na=mid:" + mid + "\r\na=rtpmap:111 opus/48000/2\r\n").join("");
+  pc.remoteDescription = {type:"offer",sdp};
+  await engine.setSharedAudioTrack(local);
+  assert.equal(reserved.sender.track,local);
+  assert.equal(reserved.direction,"sendrecv");
+  assert.equal(pc.senders.length,1);
+  assert.equal(pc.senders[0].track,fakeTrack);
+  await pc.ontrack({transceiver:{mid:"collision"},track:remote});
+  assert.equal(received,remote);
+  for (const enabled of [true,false]) {
+    const [mic,...shared] = mungeOpusLowLatencySdp(sdp,enabled).split(/(?=^m=)/m);
+    assert.equal(mic.includes("stereo=0"),enabled);
+    assert.equal(shared.length,2);
+    for (const section of shared) assert.match(section,/stereo=1;sprop-stereo=1;maxaveragebitrate=128000/);
+  }
+});
+
+test("sender failure is isolated unless every capable peer fails", async t => {
+  setupGlobals(0);
+  const warnings = [];
+  const engine = new VoiceEngine({onStats(){},onLog(level,_,message){if (level === "warn") warnings.push(message);}});
+  t.after(() => engine.dispose());
+  engine.setShareMembers(["b","c"],[]);
+  await engine.syncPeers("a",["b","c","legacy"],1,null);
+  const [bad,good,legacy] = FakePeerConnection.instances;
+  const fail = () => {throw new Error("sender unavailable");};
+  bad.addTrack = fail;
+  const track = Object.assign(new FakeTrack(),{kind:"audio"});
+  await engine.setSharedAudioTrack(track);
+  assert.equal(good.senders[1].track,track);
+  assert.equal(legacy.senders.length,1);
+  assert.ok(warnings.some(message => message.includes("[b]")));
+  good.senders[1].replaceTrack = fail;
+  await assert.rejects(engine.setSharedAudioTrack(track),/invalid_share_request/);
+  assert.ok(warnings.some(message => message.includes("[c]")));
 });

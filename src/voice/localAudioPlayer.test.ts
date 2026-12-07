@@ -1,8 +1,48 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { act } from "react";
-import { event, mountScreens } from "../session/appTestHarness.mjs";
+import { event, mount, mountScreens } from "../session/appTestHarness.mjs";
 import { LocalAudioPlayer } from "./localAudioPlayer.ts";
+import { AppAudioCapture, StereoPcmRing } from "./appAudioCapture.ts";
+
+test("revoking an in-flight capture fences a late native start before the next source", async t => {
+  let acknowledge;
+  const calls = [], published = [];
+  const render = mount(t, () => {}, (cmd,args) => {
+    calls.push([cmd,args?.pid]);
+    if (cmd === "cmd_start_app_audio_capture" && args.pid === 1)
+      return new Promise(resolve => { acknowledge = resolve; });
+  });
+  await render();
+  const capture = new AppAudioCapture({changed(){},publish:async (_,name) => {published.push(name);},async stopShare(){}},
+    async () => ({track:{}, write(){}}));
+  const first = capture.start({pid:1,name:"old.exe"});
+  await new Promise(resolve => setImmediate(resolve));
+  const released = capture.release();
+  const second = capture.start({pid:2,name:"new.exe"});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.length,2);
+  acknowledge();
+  await Promise.all([first,released,second]);
+  assert.deepEqual(calls.map(([cmd]) => cmd),["cmd_start_app_audio_capture","cmd_stop_app_audio_capture",
+    "cmd_stop_app_audio_capture","cmd_start_app_audio_capture"]);
+  assert.deepEqual(published,["new.exe"]);
+  await capture.release();
+});
+
+test("PCM queue retains newest whole stereo frames through wrap, oversized writes and underrun", () => {
+  const ring = new StereoPcmRing(3);
+  const write = values => ring.write(new Int16Array(values).buffer);
+  const read = n => [...ring.read(n)].map(sample => sample * 32768);
+  write([1,-1,2,-2]);
+  assert.deepEqual(read(1),[1,-1]);
+  write([3,-3,4,-4,5,-5]);
+  assert.deepEqual(read(2),[3,-3,4,-4]);
+  write([6,-6,7,-7,8,-8,9,-9]);
+  assert.deepEqual(read(4),[7,-7,8,-8,9,-9,0,0]);
+  ring.write(new ArrayBuffer(3));
+  assert.deepEqual(read(1),[0,0]);
+});
 
 function mediaFixture(t) {
   const elements = [], contexts = [], revoked = [];
@@ -28,7 +68,11 @@ function mediaFixture(t) {
     createMediaElementSource() { return this.source; }
     createGain() { return this.gain; }
     createMediaStreamDestination() {
-      const track = {kind:"audio",readyState:"live",stop(){ this.readyState = "ended"; }};
+      const track = Object.assign(new EventTarget(), {kind:"audio",readyState:"live",stop(){
+        if (this.readyState === "ended") return;
+        this.readyState = "ended";
+        this.dispatchEvent(new Event("ended"));
+      }});
       const destination = {stream:{getTracks:() => [track], getAudioTracks:() => [track]}};
       this.destinations.push(destination);
       return destination;
@@ -40,9 +84,14 @@ function mediaFixture(t) {
   globalThis.AudioContext = Context;
   t.after(() => { delete globalThis.Audio; delete globalThis.AudioContext; });
   let serial = 0;
-  t.mock.method(URL, "createObjectURL", () => "blob:test-" + serial++);
+  const blobs = new Map();
+  t.mock.method(URL, "createObjectURL", item => {
+    const url = "blob:test-" + serial++;
+    blobs.set(url,item);
+    return url;
+  });
   t.mock.method(URL, "revokeObjectURL", url => revoked.push(url));
-  return {elements, contexts, revoked};
+  return {elements, contexts, revoked, blobs};
 }
 
 test("playlist advances and republishes titles on the same unity branch while monitoring follows the sink and mute", async t => {
@@ -158,4 +207,120 @@ test("file sharing pauses on rejection and revocation, and clears object URLs at
   await act(async () => player.add([{name:"Next.wav"}]));
   await event("room://state",app.idle);
   assert.deepEqual(revoked,["blob:test-0","blob:test-1"]);
+});
+
+test("app and file tabs release the previous source, reuse the mesh and stop on revoke, migration and leave", async t => {
+  const target = {pid:31,name:"game.exe",title:"Private window"};
+  let native, visible = [target];
+  const app = await mountScreens(t, ["VoiceRoomView","AudioSharePanel","AppCaptureControls"], (cmd,args) => {
+    if (cmd === "cmd_list_audio_capture_targets") return visible;
+    if (cmd === "cmd_start_app_audio_capture") native = args.channel;
+    return [];
+  });
+  const room = {...app.room,mode:"ephemeral", peers:app.room.peers.map(p => ({...p,capabilities:["audio_share_v1"]})),
+    audio_share:{allow_all:true,max_concurrent:1,active_sharers:[],blocked_peer_ids:[]}};
+  await event("room://state",room);
+  const peers = [...app.connections], mics = [...app.tracks];
+  assert.ok(peers.length && mics.length);
+  const {contexts, blobs} = mediaFixture(t);
+  const BaseContext = globalThis.AudioContext;
+  globalThis.MediaStream = class { constructor(tracks){this.tracks = tracks;} };
+  t.after(() => { delete globalThis.MediaStream; });
+  globalThis.AudioContext = class extends BaseContext {
+    audioWorklet = {async addModule(url){
+      const source = await blobs.get(url).text();
+      class Processor { port = {postMessage(){}}; }
+      new Function("AudioWorkletProcessor","registerProcessor",source)(Processor, (_, Type) => {
+        const processor = new Type();
+        for (const outputs of [[],[[]],[[new Float32Array(128)]]]) {
+          assert.equal(processor.process([],outputs),true);
+          assert.equal(processor.pending,false);
+        }
+      });
+    }};
+    constructor(options) { super(); this.rate = options?.sampleRate; }
+  };
+  let node;
+  globalThis.AudioWorkletNode = class {
+    constructor(){node=this;}
+    port = {close(){}, postMessage: block => {this.block = block;}};
+    connect(destination){ this.connected = destination; }
+    disconnect(){ this.connected = null; }
+  };
+  t.after(() => {delete globalThis.AudioWorkletNode;});
+  const panel = "AudioSharePanel", picker = "AppCaptureControls";
+  const click = (screen,label) => act(async () => app.button(screen,label).onClick());
+  const grant = source => event("room://state",{...room,audio_share:{...room.audio_share,active_sharers:[
+    {peer_id:room.local_peer_id,source,title:""}]}});
+  const startApp = async () => {
+    await act(async () => app.find(picker,p => p["aria-label"] === "Select an app or game").onChange({target:{value:31}}));
+    await click(picker,"Start sharing app audio");
+    await grant("app");
+    assert.ok(app.props(p => p.shareControls).shareControls.appCapture.active);
+  };
+  await click("VoiceRoomView","Share Audio");
+  const player = app.props(p => p.shareControls).shareControls.player;
+  await act(async () => player.add([{name:"sample.wav"}]));
+  await click(panel,"Start sharing music");
+  await grant("file");
+  await click(panel,"App & Game Audio");
+  assert.ok(!player.sharing && !player.playing);
+  await event("room://state",room);
+  await startApp();
+  visible = [];
+  await click("VoiceRoomView","Share Audio");
+  await click("VoiceRoomView","Share Audio");
+  const selection = () => app.find(picker,p => p["aria-label"] === "Select an app or game");
+  assert.equal(selection().value,target.pid);
+  assert.ok(app.find(picker,p => p.value === target.pid && !p.onChange));
+  const graph = contexts.at(-1);
+  assert.equal(graph.rate,48000);
+  assert.equal(node.connected,graph.destinations[0]);
+  native.onmessage(new Int16Array([-32768,16384]).buffer);
+  node.port.onmessage();
+  assert.deepEqual([...node.block.slice(0,4)],[-1,0.5,0,0]);
+  assert.deepEqual(app.calls.filter(c=>c.cmd === "cmd_start_audio_share").at(-1).args,{source:"app",title:"game.exe"});
+  await click(panel,"Local music");
+  assert.equal(graph.closed,true);
+  // The previous room snapshot can outlive the local capture during a stop.
+  await click("VoiceRoomView","Share Audio");
+  await click("VoiceRoomView","Share Audio");
+  assert.equal(app.button(panel,"App & Game Audio")["aria-pressed"],true);
+  assert.equal(selection().value,0);
+  visible = [target];
+  await event("room://state",room);
+  await click(panel,"Local music");
+  await click(panel,"Start sharing music");
+  await grant("file");
+  await click(panel,"App & Game Audio");
+  await event("room://state",room);
+  const stops = () => app.calls.filter(c=>c.cmd === "cmd_stop_app_audio_capture").length;
+  for (const boundary of ["revoke","capture-error","migration","leave"]) {
+    await startApp();
+    const before = stops(), ctx = contexts.at(-1);
+    if (boundary === "leave") await event("room://state",app.idle);
+    else if (boundary === "revoke") await event("room://audio-share-revoked",{peer_id:room.local_peer_id,host_instance_id:room.host_instance_id,reason:"blocked"});
+    else if (boundary === "capture-error") await act(async () => native.onmessage(new ArrayBuffer(0)));
+    else await event("room://handover",{status:"migrating",from_host_instance_id:room.host_instance_id});
+    assert.equal(stops(),before+1);
+    assert.ok(ctx.closed);
+    assert.equal(ctx.destinations[0].stream.getTracks()[0].readyState,"ended");
+    if (boundary !== "leave") {
+      assert.deepEqual(app.connections,peers);
+      assert.deepEqual(app.tracks,mics);
+      assert.ok(peers.every(pc=>pc.connectionState !== "closed") && mics.every(track=>track.readyState === "live"));
+      await event("room://state",room);
+    }
+  }
+});
+
+test("stopping a local file submits one stop even if track.stop synchronously emits ended", async t => {
+  const app = await mountScreens(t, ["VoiceRoomView","AudioSharePanel"]);
+  await event("room://state", {...app.room, mode:"ephemeral"});
+  mediaFixture(t);
+  const player = app.props(p => p.shareControls).shareControls.player;
+  await act(async () => { player.add([{name:"music.wav"}]); player.start(); });
+  assert.equal(app.calls.filter(c => c.cmd === "cmd_start_audio_share").length,1);
+  await act(async () => player.stop());
+  assert.equal(app.calls.filter(c => c.cmd === "cmd_stop_audio_share").length,1);
 });

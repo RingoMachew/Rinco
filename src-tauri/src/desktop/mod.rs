@@ -1,3 +1,4 @@
+pub mod audio_capture;
 pub mod power;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod tray;
