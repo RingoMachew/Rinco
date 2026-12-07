@@ -9,6 +9,7 @@ use tauri::{AppHandle, Emitter, Runtime};
 
 #[derive(Default)]
 pub struct HostAvatars {
+    pub(super) channel_hash: Option<String>,
     pub(super) local_hash: Option<String>,
     by_hash: HashMap<String, Arc<Avatar>>,
 }
@@ -46,11 +47,15 @@ impl AvatarWindow {
 }
 
 impl HostAvatars {
-    pub(super) fn new(local: Option<Avatar>) -> Self {
+    pub(super) fn new(local: Option<Avatar>, channel: Option<Avatar>) -> Self {
         let mut cache = Self::default();
         if let Some(avatar) = local {
             cache.local_hash = Some(avatar.hash.clone());
             cache.by_hash.insert(avatar.hash.clone(), Arc::new(avatar));
+        }
+        if let Some(image) = channel {
+            cache.channel_hash = Some(image.hash.clone());
+            cache.by_hash.insert(image.hash.clone(), Arc::new(image));
         }
         cache
     }
@@ -59,7 +64,7 @@ impl HostAvatars {
 impl HostState {
     pub(super) fn prune_avatars(&mut self) {
         self.avatars.by_hash.retain(|hash, _| {
-            self.avatars.local_hash.as_ref() == Some(hash)
+            self.avatars.channel_hash.as_ref() == Some(hash) || self.avatars.local_hash.as_ref() == Some(hash)
                 || self
                     .peers
                     .values()
@@ -71,6 +76,20 @@ impl HostState {
 impl HostRuntime {
     pub(super) async fn avatar(&self, hash: &str) -> Option<Arc<Avatar>> {
         self.state.read().await.avatars.by_hash.get(hash).cloned()
+    }
+
+    pub(super) async fn set_channel_avatar<R: Runtime>(&self, app: Option<&AppHandle<R>>, image: Option<Avatar>) {
+        {
+            let mut state = self.state.write().await;
+            let hash = image.as_ref().map(|a| a.hash.clone());
+            if state.avatars.channel_hash == hash { return; }
+            state.avatars.channel_hash = hash;
+            if let Some(a) = image {
+                state.avatars.by_hash.insert(a.hash.clone(), Arc::new(a));
+            }
+            state.prune_avatars();
+        }
+        self.broadcast_room_state_opt(app).await;
     }
 
     pub(super) async fn set_avatar<R: Runtime>(
@@ -141,6 +160,34 @@ pub(super) async fn read_local(
     tokio::task::spawn_blocking(move || store.load_avatar())
         .await
         .map_err(|_| "Avatar storage unavailable.")?
+}
+
+impl super::client::PeerRuntime {
+    /// A fast promotion can happen before the WebView has persisted the new hash.
+    pub(super) async fn prepare_channel_picture(
+        &self, store: Arc<crate::storage::JsonFileStorage>, id: String, expected: Option<String>,
+    ) -> Result<(), String> {
+        let read_store = store.clone();
+        let read_id = id.clone();
+        let saved = tokio::task::spawn_blocking(move || read_store.load_channel_avatar(&read_id))
+            .await.map_err(|_| "Avatar storage unavailable.")??;
+        if saved.as_ref().map(|a| &a.hash) == expected.as_ref() { return Ok(()); }
+        let Some(hash) = expected else {
+            return tokio::task::spawn_blocking(move || store.clear_channel_avatar(&id))
+                .await.map_err(|_| "Avatar storage unavailable.")?;
+        };
+        let mut images = self.channel_image.subscribe();
+        if !images.borrow().as_ref().is_some_and(|image| image.hash == hash) {
+            self.send_envelope(SignalEnvelope::new("avatar_get", json!({"hash":hash})))?;
+        }
+        let image = tokio::time::timeout(std::time::Duration::from_secs(4),
+            images.wait_for(|a| a.as_ref().is_some_and(|a| a.hash == hash)))
+            .await.map_err(|_| "Channel picture unavailable.")?.map_err(|_| "Host disconnected")?
+            .as_ref().cloned().ok_or("Channel picture unavailable.")?;
+        tokio::task::spawn_blocking(move || store.save_channel_avatar(&id, &image.data_base64))
+            .await.map_err(|_| "Avatar storage unavailable.")??;
+        Ok(())
+    }
 }
 
 impl RoomManager {

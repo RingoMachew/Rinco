@@ -334,8 +334,14 @@ impl RoomManager {
             if channel_id != request.channel_id || mode != request.mode || max_members != request.max_members {
                 return Err("Room parameters changed".into());
             }
-            let name = peer.state.read().await.channel_name.clone();
-            let channel = super::host::HostChannel { id: Some(channel_id), name, promoting: true };
+            let (name, show_member_count, channel_picture) = {
+                let snap = peer.state.read().await;
+                (snap.channel_name.clone(), Some(snap.show_member_count), snap.channel_avatar_hash.clone())
+            };
+            if mode == ChannelMode::Persistent {
+                peer.prepare_channel_picture(self.storage.clone(), channel_id.clone(), channel_picture).await?;
+            }
+            let channel = super::host::HostChannel { id: Some(channel_id), name, promoting: true, show_member_count };
             let (host, _) = super::host::start_host_runtime(app.clone(), self.storage.clone(), bind_ip, port, cert_mode,
                 mode, max_members, nickname, password, strict, channel).await?;
             let result = async {

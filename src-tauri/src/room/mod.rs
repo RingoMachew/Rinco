@@ -75,6 +75,8 @@ impl RoomManager {
             &RoomStateSnapshot {
                 active: false,
                 channel_name: None,
+                channel_avatar_hash: None,
+                show_member_count: true,
                 signaling_reconnecting: false,
                 role: "idle".to_string(),
                 channel_id: String::new(),
@@ -108,6 +110,7 @@ impl RoomManager {
         strict_subnet_only: bool,
         channel_id: Option<String>,
         channel_name: Option<String>,
+        show_member_count: Option<bool>,
     ) -> Result<RoomStateSnapshot, String> {
         self.stop_session(&app).await?;
         let (runtime, snap) = start_host_runtime(
@@ -121,7 +124,7 @@ impl RoomManager {
             nickname,
             password,
             strict_subnet_only,
-            host::HostChannel { id: channel_id, name: channel_name, promoting: false },
+            host::HostChannel { id: channel_id, name: channel_name, promoting: false, show_member_count },
         )
         .await?;
         *self.session.lock().await = ActiveSession::Host(runtime);
@@ -139,6 +142,13 @@ impl RoomManager {
         let (runtime, snap) = join_room_with_store(app, Some(self.storage.clone()), invite_code, nickname, password).await?;
         *self.session.lock().await = ActiveSession::Peer(runtime);
         Ok(snap)
+    }
+
+    pub async fn set_show_member_count<R: tauri::Runtime>(&self, app: &AppHandle<R>, show: bool) -> Result<(), String> {
+        let ActiveSession::Host(host) = self.active_session().await else { return Err("Host required".into()) };
+        host.state.write().await.show_member_count = show;
+        host.broadcast_room_state(app).await;
+        Ok(())
     }
 
     pub async fn set_max_members(

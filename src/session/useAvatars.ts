@@ -13,7 +13,7 @@ export const avatarUrl = (img: Avatar) => `data:${img.mime};base64,${img.data_ba
 
 export function useAvatars(room: RoomStateSnapshot) {
   const [images, setImages] = useState<Map<string, string>>(() => new Map());
-  const hashes = [...new Set(room.peers.map(peer => peer.avatar_hash)
+  const hashes = [...new Set(room.peers.map(peer => peer.avatar_hash).concat(room.channel_avatar_hash)
     .filter((hash): hash is string => !!hash && /^[a-f0-9]{64}$/.test(hash)))].sort().join(",");
   const canRequest = room.role === "host" || room.peers.some(
     peer => peer.role === "host" && peer.capabilities?.includes("avatars_v1"),

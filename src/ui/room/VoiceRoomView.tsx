@@ -1,3 +1,5 @@
+import { CopyChannelName } from "../CopyChannelName";
+import { AvatarSettings } from "../modals/AvatarSettings";
 import { formatChannelInviteBundle } from "../../session/channelInvite";
 import { AvatarImage } from "../AvatarImage";
 import { useI18n } from "../../i18n";
@@ -40,6 +42,8 @@ import { ChatPanel } from "./ChatPanel";
 import type { RoomChat } from "../../session/useRoomChat";
 
 interface VoiceRoomViewProps {
+  channelPicture?: string;
+  onPicture: (data: string | null) => Promise<void>;
   avatars: Map<string, string>;
   chat: RoomChat;
   friends: FriendsState;
@@ -51,6 +55,7 @@ interface VoiceRoomViewProps {
   onDismissReport: () => void;
   onTransferHost: () => void;
   transferPending: boolean;
+  onShowCount: (show: boolean) => void;
   channelDisplayName?: string;
   roomState: RoomStateSnapshot;
   stats: VoiceStatsSnapshot;
@@ -89,7 +94,7 @@ const CAPACITY_OPTIONS = [2, 3, 4, 5, 6, 7, 8, 9, 10];
 export function VoiceRoomView({
   avatars, chat, friends, friendBypass,
   latestReport, reportUnavailable, onSendReport, onViewReports, onDismissReport,
-  channelDisplayName,
+  channelDisplayName, channelPicture, onPicture, onShowCount,
   transferPending,
   onTransferHost,
   roomState,
@@ -204,6 +209,7 @@ export function VoiceRoomView({
           <h1 className="text-[15px] font-semibold text-fg truncate font-mono">
             {titleLabel}
           </h1>
+          {isPersistent && <CopyChannelName name={titleLabel}/>}
 
           {roomState.role === "host" ? (
             <label
@@ -229,7 +235,7 @@ export function VoiceRoomView({
                 ))}
               </select>
             </label>
-          ) : (
+          ) : roomState.show_member_count !== false && (
             <span className="px-2 py-0.5 rounded-full bg-elevated border border-border-subtle text-[11px] font-mono tabular-nums text-fg-secondary shrink-0">
               {roomState.peers.length} / {roomState.max_members}
             </span>
@@ -303,6 +309,11 @@ export function VoiceRoomView({
           </button>
         </div>
       </header>
+      {isPersistent && roomState.role === "host" && <div className="flex flex-wrap items-center gap-4 border-b border-border-subtle px-5 py-2 text-xs">
+        <AvatarSettings channel src={channelPicture} onSave={onPicture}/>
+        <label className="flex items-center gap-2"><input type="checkbox" checked={roomState.show_member_count !== false}
+          onChange={e => onShowCount(e.target.checked)}/>{t("showMemberCount")}</label>
+      </div>}
       {roomState.role === "host" && <div className="border-b border-border-subtle px-5 py-2">
         <FriendBypassToggle {...friendBypass} />
       </div>}

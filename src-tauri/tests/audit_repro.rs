@@ -25,6 +25,7 @@ async fn shutdown_releases_tasks_mutex_before_waiting_on_state() {
         auth: Arc::new(RoomAuthenticator::passwordless()),
         rate_limiter: Default::default(),
         state: RwLock::new(HostState {
+            show_member_count: true,
             avatars: Default::default(),
             host_chat_window: Default::default(),
             friend_requests: Default::default(), pending_handover: None, transferring: false,
@@ -154,6 +155,7 @@ async fn room_manager_releases_session_mutex_before_pending_host_read() {
                 auth: Arc::new(auth::RoomAuthenticator::passwordless()),
                 rate_limiter: Default::default(),
                 state: tokio::sync::RwLock::new(host::HostState {
+                    show_member_count: true,
                     avatars: Default::default(),
                     host_chat_window: Default::default(),
                     friend_requests: Default::default(), pending_handover: None, transferring: false,

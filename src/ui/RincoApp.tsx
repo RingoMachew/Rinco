@@ -5,6 +5,7 @@ import { soundEffectsAudible, useSoundEffects } from "../voice/soundEffects";
 import { HandoverModal } from "./modals/HandoverModal";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toFriendlyError } from "../session/errorTranslator";
+import { useChannelPictures } from "../session/useChannelPictures";
 import { useAvatars } from "../session/useAvatars";
 import { useSession } from "../session/useSession";
 import { useStressConfig } from "../session/useStressConfig";
@@ -76,7 +77,7 @@ export function RincoApp() {
     loggingEnabled,
     setLoggingEnabled,
     clearLogs,
-    unexpectedDisconnect,
+    unexpectedDisconnect, disconnectedChannelId,
     networkStatus,
     networkAlert,
     busy,
@@ -261,11 +262,11 @@ export function RincoApp() {
       const addr = roomState.listen_addr ?? "";
       const lastHostIp = addr.slice(0, addr.includes(":") ? addr.lastIndexOf(":") : addr.length) || existing?.lastHostIp || "";
       if (existing?.name === name && existing.inviteCode === inviteCode &&
-          existing.lastHostIp === lastHostIp && existing.lastPort === lastPort) return previous;
-      const updated = { ...existing, channelId, name, lastHostIp, lastPort, inviteCode };
+          existing.lastHostIp === lastHostIp && existing.lastPort === lastPort && existing.showMemberCount === (roomState.show_member_count ?? true)) return previous;
+      const updated = { ...existing, showMemberCount: roomState.show_member_count ?? true, channelId, name, lastHostIp, lastPort, inviteCode };
       return existing ? previous.map(c => c.channelId === channelId ? updated : c) : [...previous, updated];
     });
-  }, [roomState.active, roomState.mode, roomState.channel_id, roomState.channel_name, roomState.invite_code, roomState.listen_addr]);
+  }, [roomState.active, roomState.mode, roomState.channel_id, roomState.channel_name, roomState.invite_code, roomState.listen_addr, roomState.show_member_count]);
   const draftPasswords = useRef(new Map<string, string>());
   const latestChannels = useRef(localChannels);
   latestChannels.current = localChannels;
@@ -332,6 +333,9 @@ export function RincoApp() {
     return Array.from(map.values());
   }, [localChannels, recentRooms]);
 
+  const pictureError = useCallback(() => setError(t("avatarFailed")), [setError, t]);
+  const pictures = useChannelPictures(mergedChannels, roomState, avatars, pictureError);
+
   const handleCycleTheme = () => {
     const idx = THEME_OPTIONS.findIndex((t) => t.id === themeId);
     const next = THEME_OPTIONS[(idx + 1) % THEME_OPTIONS.length];
@@ -384,6 +388,8 @@ export function RincoApp() {
     startImmediately: boolean,
     port: number,
     maxMembers = settings.max_room_members,
+    showMemberCount = true,
+    picture: string | null = null,
   ) => {
     if (startImmediately) {
       if (!selectedIp) {
@@ -400,27 +406,29 @@ export function RincoApp() {
         settings.strict_subnet_only,
         undefined,
         name,
-        false,
+        false, showMemberCount,
       );
       const item: LocalChannelItem = {
         channelId: snap.channel_id,
         name: snap.channel_name || name,
-        listenPort: port, maxMembers, passwordProtected: !!password,
+        listenPort: port, maxMembers, showMemberCount, passwordProtected: !!password,
         lastHostIp: selectedIp,
         lastPort: parsePortFromListenAddr(snap.listen_addr),
         inviteCode: snap.invite_code ?? undefined,
       };
       setLocalChannels(previous => [item, ...previous.filter(c => c.channelId !== item.channelId)]);
+      if (picture) await pictures.change(item.channelId, picture);
       setActiveView({ kind: "channel", channelId: item.channelId });
     } else {
       const id = `ch_${crypto.randomUUID().replace(/-/g, "").slice(-16)}`;
       const item: LocalChannelItem = {
         channelId: id,
         name,
-        listenPort: port, maxMembers, passwordProtected: !!password,
+        listenPort: port, maxMembers, showMemberCount, passwordProtected: !!password,
         lastHostIp: selectedIp || "",
         lastPort: 0,
       };
+      if (picture) await pictures.change(id, picture);
       if (password) draftPasswords.current.set(id, password);
       setLocalChannels(previous => [item, ...previous]);
       setActiveView({ kind: "channel", channelId: id });
@@ -445,7 +453,7 @@ export function RincoApp() {
       password || undefined,
       settings.strict_subnet_only,
       /^ch_[0-9a-f]{16}$/i.test(channel.channelId) ? channel.channelId : undefined,
-      channel.name,
+      channel.name, true, channel.showMemberCount ?? true,
     );
     draftPasswords.current.delete(channel.channelId);
     setLocalChannels(previous => [{
@@ -560,6 +568,9 @@ export function RincoApp() {
         onRefreshAdapters={refreshAdapters}
         roomState={roomState}
         channels={mergedChannels}
+        channelImages={pictures.images}
+        rttMs={stats.selectedCandidatePair?.currentRoundTripTimeMs ?? roomState.last_rtt_ms}
+        restartStatus={iceRestartState.status} disconnectedChannelId={disconnectedChannelId}
         friends={friends.friends}
         avatarSrc={localAvatar ? avatarUrl(localAvatar) : undefined}
         onOpenAppearance={() => openSettings("appearance")}
@@ -689,7 +700,10 @@ export function RincoApp() {
               onRestartIce={retryConnections}
             />
           ) : isViewingActiveQuickRoom || isViewingActiveChannel ? (
-            <VoiceRoomView chat={chat} avatars={avatars}
+            <VoiceRoomView channelPicture={pictures.images.get(roomState.channel_id)}
+              onPicture={data => pictures.change(roomState.channel_id, data)}
+              onShowCount={show => void invoke("cmd_set_show_member_count", {show}).catch(err => setError(String(err)))}
+              chat={chat} avatars={avatars}
               friends={friends} friendBypass={friendBypass}
               latestReport={reports[0]?.id === dismissedReport ? undefined : reports[0]}
               reportUnavailable={reportUnavailable} onSendReport={sendMemberReport}
@@ -746,7 +760,8 @@ export function RincoApp() {
               onOpenDiagnostics={() => { setOpenReports(false); setActiveView({ kind: "diagnostics" }); }}
             />
           ) : activeView.kind === "channel" && selectedChannel ? (
-            <DormantChannelView
+            <DormantChannelView channelPicture={pictures.images.get(selectedChannel.channelId)}
+              onPicture={data => pictures.change(selectedChannel.channelId, data)}
               key={selectedChannel.channelId}
               onDelete={deleteChannel}
               onJoin={(code, pwd) => handleJoinInvite(code, pwd, false)}

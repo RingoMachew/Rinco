@@ -1,3 +1,5 @@
+import { channelDot } from "../ui/layout/channelDot.ts";
+import { limitChannelName } from "./channelName.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { act } from "react";
@@ -248,4 +250,58 @@ test("sidebar disclosure, friend focus, appearance and rejected dormant invites 
   assert.ok(!app.calls.some(c => c.cmd === "cmd_join_room"));
   assert.deepEqual(app.connections,pcs);
   assert.ok(pcs.length && pcs.every(pc => pc.connectionState !== "closed"));
+});
+
+test("channel dots cover latency thresholds, recovery and failure precedence", () => {
+  const dot = (rtt, restart = "idle", reconnecting = false) => channelDot(true, rtt, reconnecting, restart, false);
+  assert.equal(channelDot(false, 200, true, "failed", false), "dormant");
+  for (const rtt of [null, 0, 59.9]) assert.equal(dot(rtt), "lowLatency");
+  for (const rtt of [60, 149.9]) assert.equal(dot(rtt), "mediumLatency");
+  assert.equal(dot(null, "idle", true), "mediumLatency");
+  assert.equal(dot(20, "restarting"), "mediumLatency");
+  assert.equal(dot(150, "restarting"), "channelHighLatency");
+  assert.equal(dot(2, "failed", true), "channelHighLatency");
+  assert.equal(channelDot(true, null, false, "idle", true), "channelHighLatency");
+});
+
+test("channel names keep twenty whole emoji or accented graphemes", () => {
+  for (const grapheme of ["👩🏽‍💻", "🇸🇬", "é", "🎮"]) {
+    assert.equal(limitChannelName(grapheme.repeat(21)), grapheme.repeat(20));
+  }
+});
+
+test("persistent channel picture, counts and clears follow room state without replacing media", async t => {
+  const channelId = "ch_0123456789abcdef";
+  const picture = {hash:"ba".repeat(32), mime:"image/png", data_base64:"iVBORw0KGgo="};
+  let disk = null;
+  const app = await mountScreens(t, ["Sidebar", "VoiceRoomView"], (cmd, args) => {
+    if (cmd === "cmd_load_channel_avatar") return disk;
+    if (cmd === "cmd_save_channel_avatar") { assert.equal(args.imageBase64, picture.data_base64); return disk = picture; }
+    if (cmd === "cmd_clear_channel_avatar") { disk = null; return; }
+    return [];
+  });
+  const room = {...app.room, role:"peer", local_peer_id:"b", channel_id:channelId, channel_name:"🎮 Team",
+    peers:app.room.peers.map(p => ({...p, capabilities:["avatars_v1"]})), show_member_count:false};
+  await event("room://state", {...room, channel_avatar_hash:null});
+  await act(async () => app.props(p => p.onSelectView).onSelectView({kind:"channel",channelId}));
+  const pcs = [...app.connections];
+  const hasCount = screen => !!app.find(screen,p => Array.isArray(p.children) && p.children.some(c => typeof c === "string" && c.trim() === "/"));
+  const icon = () => app.find("Sidebar",p => p.alt === "");
+  assert.ok(!icon());
+  assert.ok(!hasCount("Sidebar") && !hasCount("VoiceRoomView"));
+  await event("room://state", {...room, channel_avatar_hash:picture.hash, show_member_count:true});
+  await event("room://avatar", picture);
+  assert.equal(icon().src, "data:image/png;base64," + picture.data_base64);
+  assert.deepEqual(disk, picture);
+  assert.ok(hasCount("Sidebar") && hasCount("VoiceRoomView"));
+  await event("room://state", {...room, channel_avatar_hash:null});
+  assert.equal(disk,null);
+  assert.ok(!icon());
+  assert.deepEqual(app.connections, pcs);
+  assert.ok(pcs.length && pcs.every(pc => pc.connectionState !== "closed"));
+  await event("room://state", {...room, role:"host", local_peer_id:"a"});
+  assert.ok(hasCount("Sidebar"));
+  assert.ok(app.find("VoiceRoomView",p => p["aria-label"] === "Max room members" || p.value === room.max_members));
+  await act(async () => app.find("VoiceRoomView",p => p.type === "checkbox").onChange({target:{checked:true}}));
+  assert.deepEqual(app.calls.find(c => c.cmd === "cmd_set_show_member_count").args,{show:true});
 });

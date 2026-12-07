@@ -1,3 +1,5 @@
+import { CopyChannelName } from "../CopyChannelName";
+import { AvatarSettings } from "../modals/AvatarSettings";
 import { ChannelJoinForm } from "./ChannelJoinForm";
 import { useI18n, type TranslationKey } from "../../i18n";
 import { toFriendlyError } from "../../session/errorTranslator";
@@ -6,6 +8,8 @@ import { IconEye, IconEyeOff, IconHash, IconLock, IconRadio, IconRefresh } from 
 import type { LocalChannelItem } from "../layout/Sidebar";
 
 interface DormantChannelViewProps {
+  channelPicture?: string;
+  onPicture: (data: string | null) => Promise<void>;
   initialPassword?: string;
   onJoin: (code: string, password: string) => Promise<void>;
   channel: LocalChannelItem;
@@ -16,7 +20,7 @@ interface DormantChannelViewProps {
 }
 
 export function DormantChannelView({
-  channel,
+  channel, channelPicture, onPicture,
   busy,
   onDelete, onJoin, initialPassword = "",
   onStartAsHost,
@@ -54,7 +58,7 @@ export function DormantChannelView({
       <header className="h-14 shrink-0 px-6 border-b border-border-subtle bg-base flex items-center justify-between">
         <div className="flex min-w-0 items-center gap-2.5">
           <IconHash size={16} className="text-fg-muted" />
-          <h1 className="min-w-0 truncate text-[15px] font-semibold text-fg">{channel.name}</h1>
+          <h1 className="min-w-0 truncate text-[15px] font-semibold text-fg">{channel.name}</h1><CopyChannelName name={channel.name}/>
           <span className="px-2 py-0.5 rounded-full bg-elevated border border-border-subtle text-[11px] text-fg-muted">
             {t("dormant")}
           </span>
@@ -74,6 +78,7 @@ export function DormantChannelView({
 
       <div className="flex-1 min-h-0 overflow-y-auto flex flex-col p-6">
         <div className="m-auto w-full max-w-md rounded-xl bg-surface border border-border-subtle p-6 text-center space-y-5">
+          <AvatarSettings channel src={channelPicture} onSave={onPicture}/>
           <div className="w-12 h-12 mx-auto rounded-full bg-elevated border border-border-subtle flex items-center justify-center text-accent-ring">
             <IconRadio size={22} />
           </div>

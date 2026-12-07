@@ -1,6 +1,13 @@
 import type { TranslationKey } from "./en.ts";
 
 export const zh: Record<TranslationKey, string> = {
+  lowLatency: "低延迟",
+  mediumLatency: "中延迟或重连中",
+  channelHighLatency: "高延迟或连接异常",
+  copyChannelName: "复制频道名",
+  showMemberCount: "对外显示人数",
+  channelPicture: "频道头像",
+  removeChannelPicture: "移除频道头像",
   manageChannels: "创建或加入频道",
   persistentChannels: "固定频道",
   listenAdapter: "监听网卡",

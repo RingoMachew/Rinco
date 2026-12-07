@@ -23,6 +23,7 @@ use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 use uuid::Uuid;
 
 pub struct PeerRuntime {
+    pub(super) channel_image: watch::Sender<Option<Arc<crate::storage::avatar::Avatar>>>,
     avatars_enabled: std::sync::atomic::AtomicBool,
     pub(super) store: Option<Arc<JsonFileStorage>>,
     pub(super) friends: StdMutex<super::friend_signaling::PeerRequests>,
@@ -312,6 +313,8 @@ pub async fn join_room_with_store<R: tauri::Runtime>(
         role: "peer".to_string(),
         channel_id: invite.channel_id.clone(),
         channel_name: None,
+        channel_avatar_hash: None,
+        show_member_count: true,
         host_instance_id: hs.host_instance_id,
         local_peer_id: hs.assigned_peer_id.clone(),
         mode: invite.mode.clone(),
@@ -327,6 +330,7 @@ pub async fn join_room_with_store<R: tauri::Runtime>(
     };
 
     let runtime = Arc::new(PeerRuntime {
+        channel_image: watch::channel(None).0,
         avatars_enabled: hs.avatars_enabled.into(),
         device_fp: identity.map(|id| id.fingerprint_sha256),
         friends: Default::default(),
@@ -623,6 +627,9 @@ async fn handle_peer_incoming<R: tauri::Runtime>(
         "avatar_data" => {
             if let Some(image) = super::avatar::check_payload(env.payload, true).await {
                 let _ = tauri::Emitter::emit(app, "room://avatar", &image);
+                if runtime.state.read().await.channel_avatar_hash.as_ref() == Some(&image.hash) {
+                    runtime.channel_image.send_replace(Some(Arc::new(image)));
+                }
             }
         }
         "chat_msg" => {
@@ -699,8 +706,11 @@ async fn handle_peer_incoming<R: tauri::Runtime>(
             if !host_instance_id.is_empty() {
                 snap.host_instance_id = host_instance_id;
             }
+            snap.channel_avatar_hash = env.payload["channel_avatar_hash"].as_str()
+                .filter(|h| crate::storage::avatar::valid_hash(h)).map(str::to_owned);
+            snap.show_member_count = env.payload["show_member_count"].as_bool().unwrap_or(true);
             snap.channel_name = env.payload["channel_name"].as_str()
-                .map(|s| crate::storage::friends::clean_label(s, 32)).filter(|s| !s.is_empty());
+                .map(|s| crate::storage::friends::clean_label(s, 256)).filter(|s| !s.is_empty());
             snap.generation = generation;
             snap.max_members = max_members;
             snap.password_protected = password_protected;

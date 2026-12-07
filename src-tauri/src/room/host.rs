@@ -37,6 +37,7 @@ pub struct ConnectedPeer {
 }
 
 pub struct HostState {
+    pub show_member_count: bool,
     pub avatars: super::avatar::HostAvatars,
     pub host_chat_window: super::chat::ChatWindow,
     pub friend_requests: super::friend_signaling::HostRequests,
@@ -308,6 +309,8 @@ impl HostRuntime {
 
         RoomStateSnapshot {
             channel_name: self.channel_name.clone(),
+            channel_avatar_hash: st.avatars.channel_hash.clone(),
+            show_member_count: st.show_member_count,
             active: true,
             signaling_reconnecting: false,
             role: "host".to_string(),
@@ -338,6 +341,8 @@ impl HostRuntime {
             json!({
                 "channel_id": snap.channel_id,
                 "channel_name": snap.channel_name,
+                "channel_avatar_hash": snap.channel_avatar_hash,
+                "show_member_count": snap.show_member_count,
                 "host_instance_id": snap.host_instance_id,
                 "mode": snap.mode,
                 "generation": snap.generation,
@@ -407,6 +412,7 @@ pub struct HostChannel {
     pub id: Option<String>,
     pub name: Option<String>,
     pub promoting: bool,
+    pub show_member_count: Option<bool>,
 }
 
 pub async fn start_host_runtime<R: tauri::Runtime>(
@@ -464,14 +470,16 @@ pub async fn start_host_runtime<R: tauri::Runtime>(
     let mut avatar_updates = storage.subscribe_avatar_changes();
     let identity_store = storage.clone();
     let san = bind_ip.clone();
-    let (device_fp, identity, avatar) = tokio::task::spawn_blocking(move || {
+    let image_id = channel_id.clone();
+    let (device_fp, identity, avatar, channel_avatar) = tokio::task::spawn_blocking(move || {
         let device = identity_store.device_identity()?;
         let device_fp = device.fingerprint_sha256.clone();
         let identity = match cert_mode {
             CertMode::PersistentDevice => device,
             CertMode::Ephemeral => load_or_create_identity(cert_mode, Path::new("."), &[san])?,
         };
-        Ok::<_,String>((device_fp, identity, identity_store.load_avatar().ok().flatten()))
+        Ok::<_,String>((device_fp, identity, identity_store.load_avatar().ok().flatten(),
+            if channel_mode == ChannelMode::Persistent { identity_store.load_channel_avatar(&image_id)? } else { None } ))
     }).await.map_err(|e| e.to_string())??;
     let server_cfg = build_tls_server_config(&identity)?;
     let acceptor = TlsAcceptor::from(server_cfg);
@@ -503,7 +511,7 @@ pub async fn start_host_runtime<R: tauri::Runtime>(
     let (shutdown_tx, _) = watch::channel(false);
 
     let runtime = Arc::new(HostRuntime {
-        channel_name: channel.name.map(|s| crate::storage::friends::clean_label(&s, 32)).filter(|s| !s.is_empty()),
+        channel_name: channel.name.map(|s| crate::storage::friends::clean_label(&s, 256)).filter(|s| !s.is_empty()),
         device_fp,
         report_secret,
         storage,
@@ -519,7 +527,8 @@ pub async fn start_host_runtime<R: tauri::Runtime>(
         auth,
         rate_limiter,
         state: RwLock::new(HostState {
-            avatars: super::avatar::HostAvatars::new(avatar),
+            show_member_count: channel.show_member_count.unwrap_or(true),
+            avatars: super::avatar::HostAvatars::new(avatar, channel_avatar),
             host_chat_window: Default::default(),
             friend_requests: Default::default(),
             pending_handover: None,
@@ -704,6 +713,14 @@ pub async fn start_host_runtime<R: tauri::Runtime>(
                 if let Ok(image) = super::avatar::read_local(avatar_host.storage.clone()).await {
                     let active = *avatar_host.activated.borrow();
                     avatar_host.set_avatar(active.then_some(&avatar_app), &avatar_host.local_peer_id, image).await;
+                }
+                if avatar_host.mode == ChannelMode::Persistent {
+                    let store = avatar_host.storage.clone();
+                    let id = avatar_host.channel_id.clone();
+                    if let Ok(Ok(image)) = tokio::task::spawn_blocking(move || store.load_channel_avatar(&id)).await {
+                        let active = *avatar_host.activated.borrow();
+                        avatar_host.set_channel_avatar(active.then_some(&avatar_app), image).await;
+                    }
                 }
             }
         }));
@@ -1290,6 +1307,7 @@ mod tests {
             auth: Arc::new(RoomAuthenticator::passwordless()),
             rate_limiter: Arc::new(IpRateLimiter::new()),
             state: RwLock::new(HostState {
+                show_member_count: true,
                 avatars: Default::default(),
                 host_chat_window: Default::default(),
                 friend_requests: Default::default(),
@@ -1480,6 +1498,7 @@ mod tests {
             auth,
             rate_limiter: Arc::new(IpRateLimiter::new()),
             state: RwLock::new(HostState {
+                show_member_count: true,
                 avatars: Default::default(),
                 host_chat_window: Default::default(),
                 friend_requests: Default::default(),
@@ -1675,6 +1694,7 @@ mod tests {
             auth: Arc::new(RoomAuthenticator::passwordless()),
             rate_limiter: Arc::new(IpRateLimiter::new()),
             state: RwLock::new(HostState {
+                show_member_count: true,
                 avatars: Default::default(),
                 host_chat_window: Default::default(),
                 friend_requests: Default::default(),

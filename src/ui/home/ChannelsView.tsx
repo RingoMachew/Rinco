@@ -1,3 +1,6 @@
+import { AvatarSettings } from "../modals/AvatarSettings";
+import { limitChannelName } from "../../session/channelName";
+import { EmojiPicker } from "../room/EmojiPicker";
 import { useState } from "react";
 import { useI18n } from "../../i18n";
 import type { NetworkAdapterInfo } from "../../session/types";
@@ -11,7 +14,7 @@ interface Props {
   busy: boolean; channels: LocalChannelItem[]; activeId?: string;
   selectedIp: string; adapters: NetworkAdapterInfo[]; onRefreshAdapters: () => void;
   onSelectAdapter: (ip: string) => void; maxMembers: number;
-  onCreate: (name: string, password: string, start: boolean, port: number, max: number) => Promise<void>;
+  onCreate: (name: string, password: string, start: boolean, port: number, max: number, show: boolean, picture: string | null) => Promise<void>;
   onJoin: (code: string, password: string) => Promise<void>;
   onEnter: (id: string) => void; onStart: (channel: LocalChannelItem, password: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
@@ -24,6 +27,8 @@ export function ChannelsView(props: Props) {
   const [port, setPort] = useState("0");
   const [max, setMax] = useState(props.maxMembers);
   const [start, setStart] = useState(true);
+  const [picture, setPicture] = useState<string | null>(null);
+  const [show, setShow] = useState(true);
   const [confirm, setConfirm] = useState("");
   const [working, setWorking] = useState(false);
   const [failure, setFailure] = useState("");
@@ -42,11 +47,14 @@ export function ChannelsView(props: Props) {
       <div className="grid items-start gap-5 md:grid-cols-2">
         <form className={panel + " text-xs text-fg-secondary"} onSubmit={e => {
           e.preventDefault();
-          if (cleaned) void run(() => props.onCreate(cleaned, password, start, parseListenPort(port), max));
+          if (cleaned) void run(() => props.onCreate(cleaned, password, start, parseListenPort(port), max, show, picture));
         }}>
           <h2 className="text-base font-semibold text-fg">{t("createChannel")}</h2>
-          <label className="block">{t("channelName")}<input required maxLength={32} className={field} value={name}
-            placeholder={t("channelNameExample")} onChange={e => setName(e.target.value)} /></label>
+          <label className="block">{t("channelName")}<input required className={field} value={name}
+            placeholder={t("channelNameExample")} onChange={e => setName(limitChannelName(e.target.value))} /></label>
+          <EmojiPicker disabled={busy} onPick={emoji => setName(prev => limitChannelName(prev + emoji))}/>
+          <AvatarSettings channel src={picture ? `data:image/${picture.startsWith("/9j/") ? "jpeg" : "webp"};base64,${picture}` : undefined}
+            onSave={async data => setPicture(data)}/>
           <div className="flex items-end gap-2"><label className="flex-1 min-w-0">{t("listenAdapter")}
             <select className={field} value={props.selectedIp} onChange={e => props.onSelectAdapter(e.target.value)}>
               {props.adapters.map(a => <option key={a.ip} value={a.ip}>{a.name} · {a.ip}</option>)}</select>
@@ -56,6 +64,7 @@ export function ChannelsView(props: Props) {
           <label className="block">{t("maxMembersCount", {count:max})}
             <input type="range" min={2} max={10} value={max} className="block w-full accent-accent" onChange={e => setMax(Number(e.target.value))}/></label>
           <label className="flex gap-2"><input type="checkbox" checked={start} onChange={e => setStart(e.target.checked)}/>{t("startHostingImmediately")}</label>
+          <label className="flex gap-2"><input type="checkbox" checked={show} onChange={e => setShow(e.target.checked)}/>{t("showMemberCount")}</label>
           <button type="submit" disabled={busy || !cleaned} className="rounded-lg bg-accent text-accent-on px-4 py-2 disabled:opacity-50">{t("createChannel")}</button>
         </form>
         <ChannelJoinForm busy={busy} onJoin={props.onJoin}/>

@@ -158,6 +158,7 @@ export function useSession() {
       channelId?: string,
       channelName?: string,
       showGlobalError = true,
+      showMemberCount = true,
     ) => {
       setBusy(true);
       setError(null);
@@ -176,6 +177,7 @@ export function useSession() {
           strictSubnetOnly,
           channelId,
           channelName,
+          showMemberCount,
         });
         publishRoom(snap);
         void refreshRecentRooms();
@@ -308,6 +310,7 @@ export function useSession() {
     setLoggingEnabled,
     clearLogs,
     unexpectedDisconnect,
+    disconnectedChannelId: unexpectedDisconnect && retiredRoom.current?.mode === "persistent" ? retiredRoom.current.channel_id : undefined,
     networkStatus,
     networkAlert,
     busy,

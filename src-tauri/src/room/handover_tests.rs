@@ -83,10 +83,12 @@ async fn transfer_three_members(stay: bool) {
     let mut c_events = events(c.handle());
     let mut promoted_reconnects = reconnect_events(b.handle());
     let mut observer_reconnects = reconnect_events(c.handle());
-    let original = RoomManager::new(super::super::test_store(a.handle()));
+    let store = super::super::test_store(a.handle());
     let channel_id = "ch_0123456789abcdef";
+    let picture = store.save_channel_avatar(channel_id, "/9j/").unwrap();
+    let original = RoomManager::new(store);
     let snap = original.start_host(a.handle().clone(), "127.0.0.1".into(), 0, CertMode::Ephemeral,
-        ChannelMode::Persistent, 4, "A".into(), None, true, Some(channel_id.into()), Some(" TEST\n ".into())).await.unwrap();
+        ChannelMode::Persistent, 4, "A".into(), None, true, Some(channel_id.into()), Some(" TEST\n ".into()), Some(false)).await.unwrap();
     assert_eq!(snap.channel_id, channel_id);
     assert_eq!(snap.channel_name.as_deref(), Some("TEST"));
     let ActiveSession::Host(old) = original.active_session().await else { panic!("host missing") };
@@ -170,6 +172,8 @@ async fn transfer_three_members(stay: bool) {
     let ActiveSession::Host(promoted) = manager.active_session().await else {
         panic!("promotion missing")
     };
+    assert_eq!(promoted.snapshot().await.channel_avatar_hash, Some(picture.hash));
+    assert!(!promoted.snapshot().await.show_member_count);
     assert_eq!(promoted.snapshot().await.channel_name.as_deref(), Some("TEST"));
     tokio::time::timeout(Duration::from_secs(3), async {
         while migrated.state.read().await.channel_name.as_deref() != Some("TEST") {
@@ -410,6 +414,36 @@ async fn avatar_sync_uses_only_hash_in_snapshots_and_unicasts_verified_data() {
             }
         }
     }).await.unwrap();
+    assert!(tokio::time::timeout(Duration::from_millis(100), unexpected.recv()).await.is_err());
+    let picture = host.storage.save_channel_avatar(&host.channel_id, "////").err();
+    assert!(picture.is_some());
+    let picture = host.storage.save_channel_avatar(&host.channel_id, "/9j/").unwrap();
+    let manager = manage_host(&host).await;
+    manager.set_show_member_count(app.handle(), false).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let msg = ws.next().await.unwrap().unwrap();
+            let text = msg.to_text().unwrap();
+            let env: SignalEnvelope = serde_json::from_str(text).unwrap();
+            if env.msg_type == "room_state" {
+                assert!(!text.contains("data_base64") && !text.contains(&picture.data_base64));
+                if env.payload["channel_avatar_hash"] == picture.hash && env.payload["show_member_count"] == false { break; }
+            }
+        }
+        ws.send(frame("avatar_get", json!({"hash":picture.hash}))).await.unwrap();
+        loop {
+            let msg = ws.next().await.unwrap().unwrap();
+            let env: SignalEnvelope = serde_json::from_str(msg.to_text().unwrap()).unwrap();
+            if env.msg_type == "avatar_data" { assert_eq!(env.payload, json!(picture)); break; }
+        }
+        host.storage.clear_channel_avatar(&host.channel_id).unwrap();
+        loop {
+            let msg = ws.next().await.unwrap().unwrap();
+            let env: SignalEnvelope = serde_json::from_str(msg.to_text().unwrap()).unwrap();
+            if env.msg_type == "room_state" && env.payload.get("channel_avatar_hash") == Some(&Value::Null) { break; }
+        }
+    }).await.unwrap();
+    assert!(host.avatar(&picture.hash).await.is_none());
     assert!(tokio::time::timeout(Duration::from_millis(100), unexpected.recv()).await.is_err());
     sender.shutdown().await;
     host.shutdown().await;

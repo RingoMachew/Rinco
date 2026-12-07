@@ -1,4 +1,11 @@
 export const en = {
+  lowLatency: "Low latency",
+  mediumLatency: "Moderate latency or reconnecting",
+  channelHighLatency: "High latency or disconnected",
+  copyChannelName: "Copy channel name",
+  showMemberCount: "Show member count",
+  channelPicture: "Channel picture",
+  removeChannelPicture: "Remove channel picture",
   manageChannels: "Create or join a channel",
   persistentChannels: "Persistent Channels",
   listenAdapter: "Listening adapter",

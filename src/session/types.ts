@@ -92,6 +92,8 @@ export interface MeshIsolationWarning {
 }
 
 export interface RoomStateSnapshot {
+  show_member_count?: boolean;
+  channel_avatar_hash?: string | null;
   channel_name?: string | null;
   active: boolean;
   signaling_reconnecting?: boolean;

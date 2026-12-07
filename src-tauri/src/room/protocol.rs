@@ -6,6 +6,8 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 use uuid::Uuid;
 
+fn default_true() -> bool { true }
+
 pub const PROTOCOL_VERSION: u8 = 1;
 pub const CAPABILITIES: [&str; 5] = ["voice_mesh_v1", "host_handover_v1", "friends_v1", "room_chat_v1", "avatars_v1"];
 pub const MAX_ROOM_MEMBERS: usize = 10;
@@ -72,6 +74,10 @@ pub struct MeshIsolationWarning {
 pub struct RoomStateSnapshot {
     #[serde(default)]
     pub channel_name: Option<String>,
+    #[serde(default)]
+    pub channel_avatar_hash: Option<String>,
+    #[serde(default = "default_true")]
+    pub show_member_count: bool,
     pub active: bool,
     #[serde(default)]
     pub signaling_reconnecting: bool,

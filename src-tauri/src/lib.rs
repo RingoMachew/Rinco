@@ -93,6 +93,29 @@ async fn cmd_set_friends_bypass(state: State<'_, AppState>, enabled: bool) -> Re
 }
 
 #[tauri::command]
+async fn cmd_load_channel_avatar(state: State<'_, AppState>, channel_id: String) -> Result<Option<storage::avatar::Avatar>, String> {
+    let store = state.storage.clone();
+    tokio::task::spawn_blocking(move || store.load_channel_avatar(&channel_id)).await.map_err(|_| "Avatar storage unavailable.")?
+}
+
+#[tauri::command]
+async fn cmd_save_channel_avatar(state: State<'_, AppState>, channel_id: String, image_base64: String) -> Result<storage::avatar::Avatar, String> {
+    let store = state.storage.clone();
+    tokio::task::spawn_blocking(move || store.save_channel_avatar(&channel_id, &image_base64)).await.map_err(|_| "Avatar storage unavailable.")?
+}
+
+#[tauri::command]
+async fn cmd_clear_channel_avatar(state: State<'_, AppState>, channel_id: String) -> Result<(), String> {
+    let store = state.storage.clone();
+    tokio::task::spawn_blocking(move || store.clear_channel_avatar(&channel_id)).await.map_err(|_| "Avatar storage unavailable.")?
+}
+
+#[tauri::command]
+async fn cmd_set_show_member_count(app: AppHandle, state: State<'_, AppState>, show: bool) -> Result<(), String> {
+    state.room.set_show_member_count(&app, show).await
+}
+
+#[tauri::command]
 async fn cmd_save_avatar(state: State<'_, AppState>, image_base64: String) -> Result<storage::avatar::Avatar, String> {
     let store = state.storage.clone();
     tokio::task::spawn_blocking(move || store.save_avatar(&image_base64)).await.map_err(|_| "Avatar storage unavailable.")?
@@ -195,6 +218,7 @@ fn cmd_load_recent_rooms(state: State<'_, AppState>) -> Result<Vec<RecentRoom>, 
 
 #[tauri::command]
 fn cmd_remove_recent_room(state: State<'_, AppState>, channel_id: String) -> Result<Vec<RecentRoom>, String> {
+    if storage::avatar::valid_channel_id(&channel_id) { state.storage.clear_channel_avatar(&channel_id)?; }
     state.storage.remove_recent_room(&channel_id)
 }
 
@@ -229,6 +253,7 @@ async fn cmd_start_host(
     strict_subnet_only: Option<bool>,
     channel_id: Option<String>,
     channel_name: Option<String>,
+    show_member_count: Option<bool>,
 ) -> Result<RoomStateSnapshot, String> {
     let settings = state.storage.load_settings()?;
     let resolved_cert_mode = cert_mode.unwrap_or(settings.cert_mode);
@@ -251,6 +276,7 @@ async fn cmd_start_host(
             resolved_strict_subnet,
             channel_id,
             channel_name,
+            show_member_count,
         )
         .await?;
 
@@ -450,6 +476,10 @@ pub fn run() {
             cmd_respond_friend_request,
             cmd_set_friends_bypass,
             cmd_get_stress_config,
+            cmd_save_channel_avatar,
+            cmd_load_channel_avatar,
+            cmd_clear_channel_avatar,
+            cmd_set_show_member_count,
             cmd_save_avatar,
             cmd_load_avatar,
             cmd_clear_avatar,

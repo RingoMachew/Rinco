@@ -1,3 +1,4 @@
+import { channelDot, dotColor } from "./channelDot";
 import { AvatarImage } from "../AvatarImage";
 import { useI18n } from "../../i18n";
 import { useEffect, useState } from "react";
@@ -27,6 +28,7 @@ export interface LocalChannelItem {
   lastPort: number;
   listenPort?: number;
   maxMembers?: number;
+  showMemberCount?: boolean;
   passwordProtected?: boolean;
   inviteCode?: string;
 }
@@ -43,6 +45,10 @@ interface SidebarProps {
   friends: FriendRecord[];
   avatarSrc?: string;
   onOpenAppearance: () => void;
+  channelImages: ReadonlyMap<string, string>;
+  rttMs: number | null;
+  restartStatus: string;
+  disconnectedChannelId?: string;
   anomalyCount: number;
   nickname: string;
   onSaveNickname: (next: string) => void;
@@ -64,7 +70,7 @@ export function Sidebar({
   roomState,
   channels,
   friends, avatarSrc, onOpenAppearance,
-  anomalyCount,
+  anomalyCount, channelImages, rttMs, restartStatus, disconnectedChannelId,
   nickname,
   onSaveNickname,
   themeId,
@@ -232,6 +238,10 @@ export function Sidebar({
                   roomState.mode === "persistent" &&
                   roomState.channel_id === ch.channelId;
 
+                const disconnected = disconnectedChannelId === ch.channelId;
+                const dot = channelDot(isHostingOrJoined || disconnected, rttMs, !!roomState.signaling_reconnecting, restartStatus, disconnected);
+                const title = t(dot) + (isHostingOrJoined && rttMs != null ? ` · ${Math.round(rttMs)} ms` : "");
+                const image = channelImages.get(ch.channelId);
                 return (
                   <button
                     key={ch.channelId}
@@ -246,23 +256,12 @@ export function Sidebar({
                     }`}
                   >
                     <div className="min-w-0 flex items-center gap-2">
-                      <IconHash size={14} className="text-fg-muted shrink-0" />
-                      <div className="min-w-0">
-                        <div className="text-[13px] font-medium truncate">
-                          {ch.name}
-                        </div>
-                        <div className="text-[11px] text-fg-muted truncate">
-                          {isHostingOrJoined
-                            ? t("countOnline", { count: roomState.peers.length })
-                            : t("dormant")}
-                        </div>
-                      </div>
+                      {image && <img src={image} alt="" className="size-5 shrink-0 rounded-full object-cover"/>}
+                      <span className="truncate text-[13px] font-medium">{ch.name}</span>
+                      {isHostingOrJoined && (roomState.role === "host" || roomState.show_member_count !== false) &&
+                        <small className="shrink-0 tabular-nums">{roomState.peers.length}/{roomState.max_members}</small>}
                     </div>
-                    <span
-                      className={`w-2 h-2 rounded-full shrink-0 ${
-                        isHostingOrJoined ? "bg-online" : "bg-fg-muted/40"
-                      }`}
-                    />
+                    <span title={title} aria-label={title} className={`size-2 shrink-0 rounded-full ${dotColor[dot]}`}/>
                   </button>
                 );
               })

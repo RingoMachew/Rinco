@@ -67,15 +67,15 @@ export function AvatarCropModal({image, busy, onCancel, onSave, error}: {
       }} onLostPointerCapture={() => {drag.current = null;}}/>
     <fieldset disabled={busy} className="mt-4 space-y-3 text-sm">
       <div className="flex items-center gap-2">
-        <button aria-label={t("zoomOut")} onClick={() => zoomBy(-0.1)}>−</button>
+        <button type="button" aria-label={t("zoomOut")} onClick={() => zoomBy(-0.1)}>−</button>
         <input type="range" min={1} max={4} step={0.01} value={crop.zoom} aria-label={t("zoom")}
           className="min-w-0 flex-1 accent-accent" onChange={e => setCrop(limit({...crop,zoom:Number(e.target.value)}))}/>
-        <button aria-label={t("zoomIn")} onClick={() => zoomBy(0.1)}>+</button><output>{crop.zoom.toFixed(1)}×</output>
+        <button type="button" aria-label={t("zoomIn")} onClick={() => zoomBy(0.1)}>+</button><output>{crop.zoom.toFixed(1)}×</output>
       </div>
       {error && <p role="alert" className="text-danger-text">{error}</p>}
-      <div className="flex items-center gap-3"><button onClick={() => setCrop(centered)}>{t("resetCrop")}</button>
-        <button className="ml-auto" onClick={onCancel}>{t("cancel")}</button>
-        <button className="rounded-lg bg-accent px-3 py-2 text-accent-on" onClick={() => onSave(crop)}>{t("saveCrop")}</button></div>
+      <div className="flex items-center gap-3"><button type="button" onClick={() => setCrop(centered)}>{t("resetCrop")}</button>
+        <button type="button" className="ml-auto" onClick={onCancel}>{t("cancel")}</button>
+        <button type="button" className="rounded-lg bg-accent px-3 py-2 text-accent-on" onClick={() => onSave(crop)}>{t("saveCrop")}</button></div>
     </fieldset>
   </dialog>;
 }
