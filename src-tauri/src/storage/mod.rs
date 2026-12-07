@@ -41,6 +41,10 @@ fn default_output_volume() -> f32 {
     1.0
 }
 
+fn default_language() -> String {
+    "en".to_owned()
+}
+
 fn default_true() -> bool {
     true
 }
@@ -56,6 +60,8 @@ fn default_playout_delay_ms() -> u32 {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
+    #[serde(default = "default_language")]
+    pub language: String,
     #[serde(default = "default_true")]
     pub sound_effects_enabled: bool,
     #[serde(default = "Option::default")]
@@ -95,6 +101,12 @@ pub struct AppSettings {
 
 impl AppSettings {
     pub fn sanitized(mut self) -> Self {
+        let lang = self.language.trim();
+        self.language = if lang.eq_ignore_ascii_case("zh") || lang.eq_ignore_ascii_case("zh-CN") {
+            "zh-CN".to_owned()
+        } else {
+            default_language()
+        };
         self.input_gain = if self.input_gain.is_finite() {
             self.input_gain.clamp(0.0, 2.0)
         } else {
@@ -128,6 +140,7 @@ impl Default for AppSettings {
             auto_mute_on_lock: true,
             max_room_members: 10,
             nickname: String::new(),
+            language: default_language(),
             sound_effects_enabled: true,
             custom_join_sound_name: None,
             strict_subnet_only: true,
@@ -355,6 +368,16 @@ impl StorageBackend for JsonFileStorage {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn language_is_backward_compatible_and_normalized() {
+        let mut legacy = serde_json::to_value(AppSettings::default()).unwrap();
+        legacy.as_object_mut().unwrap().remove("language");
+        let settings: AppSettings = serde_json::from_value(legacy).unwrap();
+        assert_eq!(settings.language, "en");
+        for (raw, expected) in [("ZH", "zh-CN"), (" zh-cn ", "zh-CN"), ("zh-CN", "zh-CN"), ("en", "en"), ("fr", "en")] {
+            assert_eq!(AppSettings { language: raw.into(), ..settings.clone() }.sanitized().language, expected);
+        }
+    }
     use super::*;
 
     #[test]

@@ -133,7 +133,7 @@
   - **频道删除**：休眠频道支持二次确认删除，同步清理 `localStorage` 与后端最近房间并自动返回 Quick Call，活跃房间严格保护；
   - **诊断页一键速返房间**：通话期间顶栏显示 `Back to Voice Room`，临时房与持久化频道均可直返；
   - **多虚拟网卡识别泛化 + 冷开机测试修复**：覆盖 Radmin / Tailscale / ZeroTier / EasyTier / WireGuard / Wintun 且优先排序，同时修复 `audit_repro` 冷开机 `Instant` 下溢；`npm test` 58/58、`npm run build`、`cargo test --offline` 55/55（共 **113 项**）全绿。
-- [ ] **WP-3D（中英文多语言切换 i18n — 排期 WP-3C 后）**：建立轻量零依赖 `en` / `zh-CN` 字典层，覆盖全部正式页面、弹窗、按钮、托盘与错误提示，持久化语言设置并支持 Settings 实时热切换。
+- [x] **WP-3D（中英文多语言切换 i18n — 已验收通过）**：落地零依赖强类型 `en` / `zh-CN` 字典层（`src/i18n/`），覆盖全部正式页面、弹窗、按钮、托盘与错误提示；支持侧栏 `中文 / EN` 一键热切换与 Settings 语言持久化（旧配置默认 `en`，`zh` / `zh-cn` 归一 `zh-CN`），通话中热切换绝不重建连接；`npm test` 60/60、`npm run build`、`cargo test --offline` 56/56（共 **116 项**）全绿。
 - [ ] **WP-3E（彻底改名 Rinco + 零服务器设备指纹好友系统 — 排期 WP-3D 后，方案已冻结）**：
   - **彻底改名 Rinco**：`Cargo.toml`（`rinco` / `rinco_lib` → `rinco.exe`）、`package.json`（`rinco`）、`main.rs`、集成测试与压测脚本统一改名，**保留 `identifier: "com.rinco.app"`** 保护老用户数据与设备证书零丢失；
   - **Optional mTLS 零依赖密码学身份验证**：基于现有 `rustls 0.23` + `PersistentDevice` 证书在 TLS 1.3 握手阶段验证客户端私钥签名，提取不可伪造的 256-bit `verified_client_fp`（向下兼容无证书旧客户端）；
@@ -230,4 +230,5 @@
 | **2026-12-07** | 完成 **WP-3B（房主交接实测 5 项缺陷定点热修）验收通过**：后端 `handover.rs` 离房按指针身份清空 `RoomManager.session`、`client.rs` 主动关闭/迁移退出重连循环并附带 `host_instance_id`、前端保留房内昵称与重发静音/耳聋状态、新建 `PeerSession` 补齐 8s 建连超时守卫、失败提示升级为红底警告条；`npm test` 53/53、`npm run build`、Rust 43 单元测试 + `stage2_audit_repro` 3/3 全绿，已重编 `lan-voice.exe`（顺记：Windows 刚开机不足 5 分钟时 `audit_repro` 中 `Instant::now() - 301s` 会触发下溢，后续顺手改为相对未来时间测试）。 |
 | **2026-12-07** | 已推送 WP-3A + WP-3B 至 `origin/main`（`92b635d`）并签发 **WP-3C**；通过 `/grill-me` + `/plan` 敲定 **WP-3E（彻底改名 `rinco.exe` / `rinco_lib` 保留 `com.rinco.app` + 基于 TLS 1.3 Optional mTLS 的零服务器好友名录、双向加好友、`rncf:` 名片码、专属音量记忆与房主好友免密开关）** 实施计划，排期定为 `WP-3C → WP-3D（中英文 i18n）→ WP-3E`。 |
 | **2026-12-07** | 完成 **WP-3C（说话头像发光、内置+本地进场音效、频道删除、诊断页速返房间、多虚拟网卡识别与冷开机测试修复）验收通过**：新增 `storage/sounds.rs`（WAV/MP3 结构校验、≤2 MiB、双槽位原子替换）、`voice/soundEffects.ts`、`voice/speaking.ts`、`modals/SoundSettings.tsx`，`npm test` 58/58、`npm run build`、`cargo test --offline` 55/55（共 **113 项**）全绿。 |
+| **2026-12-07** | 已推送 WP-3C 至 `origin/main`（`6ea77e7`）；完成 **WP-3D（中英文多语言切换 i18n）验收通过**：新增零依赖强类型 `src/i18n/`（`en` / `zh-CN` 字典完整性与占位符一致校验）、Windows 托盘双语菜单与 Tooltip 同步、通话中侧栏与设置页热切换零断音回归，`npm test` 60/60、`npm run build`、`cargo test --offline` 56/56（共 **116 项**）全绿。 |
 | **2026-12-05** | 纳入长期规划：在 V1.0 封板后的演进路线中新增「模式 A：WebRTC 原生穿透（轻量公网信令中继 + 可配置 STUN/TURN）」，与模式 0 并存并为 V1.5 移动端提供跨外网基础。 |

@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n";
 import { useEffect, useState } from "react";
 import { ListenPortField, parseListenPort } from "../ListenPortField";
 import { IconClose, IconEye, IconEyeOff, IconHash, IconLock } from "../Icons";
@@ -15,6 +16,7 @@ export function CreateChannelModal({
   onClose,
   onCreate,
 }: CreateChannelModalProps) {
+  const { t } = useI18n();
   const [name, setName] = useState("");
   const [port, setPort] = useState("0");
   const [password, setPassword] = useState("");
@@ -51,10 +53,10 @@ export function CreateChannelModal({
         <div className="px-5 py-4 border-b border-border-subtle flex items-center justify-between">
           <div>
             <h2 className="text-[15px] font-semibold text-fg">
-              Create Persistent Channel
+              {t("createPersistentChannel")}
             </h2>
             <p className="text-[12px] text-fg-secondary mt-0.5">
-              Saved locally for your regular squad.
+              {t("savedChannelHint")}
             </p>
           </div>
           <button
@@ -69,7 +71,7 @@ export function CreateChannelModal({
         <div className="p-5 space-y-4">
           <label className="block space-y-1">
             <span className="text-[11px] font-medium text-fg-secondary">
-              Channel Name
+              {t("channelName")}
             </span>
             <div className="relative flex items-center">
               <IconHash
@@ -81,7 +83,7 @@ export function CreateChannelModal({
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. mc-squad"
+                placeholder={t("channelNameExample")}
                 className="w-full pl-9 pr-3 py-2 rounded-lg bg-elevated border border-border-subtle text-[13px] text-fg placeholder:text-fg-muted focus:outline-none focus:border-accent"
               />
             </div>
@@ -89,7 +91,7 @@ export function CreateChannelModal({
 
           <label className="block space-y-1">
             <span className="text-[11px] font-medium text-fg-secondary">
-              Channel Password
+              {t("channelPassword")}
             </span>
             <div className="relative flex items-center">
               <IconLock
@@ -101,13 +103,13 @@ export function CreateChannelModal({
                 maxLength={64}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Optional password"
+                placeholder={t("optionalPassword")}
                 className="w-full pl-9 pr-9 py-2 rounded-lg bg-elevated border border-border-subtle text-[13px] text-fg placeholder:text-fg-muted focus:outline-none focus:border-accent"
               />
               <button
                 type="button"
                 onClick={() => setShowPwd((v) => !v)}
-                title={showPwd ? "Hide password" : "Show password"}
+                title={showPwd ? t("hidePassword") : t("showPassword")}
                 className="absolute right-2.5 text-fg-muted hover:text-fg p-1"
               >
                 {showPwd ? <IconEyeOff size={14} /> : <IconEye size={14} />}
@@ -120,10 +122,10 @@ export function CreateChannelModal({
           <label className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg bg-elevated border border-border-subtle cursor-pointer">
             <div>
               <div className="text-[13px] font-medium text-fg">
-                Start hosting immediately
+                {t("startHostingImmediately")}
               </div>
               <div className="text-[11px] text-fg-muted">
-                Open voice room right after creating
+                {t("openVoiceRoomRightAfterCreating")}
               </div>
             </div>
             <input
@@ -141,14 +143,14 @@ export function CreateChannelModal({
             onClick={onClose}
             className="px-3.5 py-1.5 rounded-lg text-[13px] text-fg-secondary hover:text-fg hover:bg-elevated"
           >
-            Cancel
+            {t("cancel")}
           </button>
           <button
             type="submit"
             disabled={busy || !name.trim()}
             className="px-4 py-1.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-accent-on text-[13px] font-medium"
           >
-            Create Channel
+            {t("createChannel")}
           </button>
         </div>
       </form>

@@ -13,6 +13,7 @@ export interface NetworkAdapterInfo {
 }
 
 export interface AppSettings {
+  language: import("../i18n/translate").AppLanguage;
   sound_effects_enabled: boolean;
   custom_join_sound_name: string | null;
   preferred_interface_ip: string | null;

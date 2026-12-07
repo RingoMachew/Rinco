@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n";
 import { metricSummary } from "../../session/memberReport";
 import { useMemo, useState } from "react";
 import type {
@@ -41,19 +42,20 @@ function formatBytes(bytes: number): string {
 }
 
 function CopyButton({ value, label }: { value: string; label: string }) {
-  const [feedback, setFeedback] = useState("");
+  const { t } = useI18n();
+  const [feedback, setFeedback] = useState<"copied" | "copyFailed" | null>(null);
   return (
     <button type="button" aria-label={label} className="shrink-0 rounded px-2 py-1 text-[11px] text-fg-secondary hover:bg-highest"
       onClick={async () => {
         try {
           await navigator.clipboard.writeText(value);
-          setFeedback("Copied");
+          setFeedback("copied");
         } catch {
-          setFeedback("Copy failed");
+          setFeedback("copyFailed");
         }
       }}
-      onBlur={() => setFeedback("")}>
-      {feedback || label}
+      onBlur={() => setFeedback(null)}>
+      {feedback ? t(feedback) : label}
     </button>
   );
 }
@@ -78,6 +80,7 @@ export function DiagnosticsView({
   iceRestartState,
   onRestartIce,
 }: DiagnosticsViewProps) {
+  const { language, t } = useI18n();
   const [tab, setTab] = useState<InspectorTab>(openReports ? "reports" : "logs");
   const [levelFilter, setLevelFilter] = useState<"all" | "warn" | "error">("all");
   const [exported, setExported] = useState(false);
@@ -115,7 +118,7 @@ export function DiagnosticsView({
       <header className="h-14 shrink-0 px-5 border-b border-border-subtle bg-base flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
           <h1 className="text-[15px] font-semibold text-fg truncate">
-            Monitoring &amp; Diagnostics
+            {t("monitoringDiagnostics")}
           </h1>
           <span
             className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-mono tabular-nums ${
@@ -130,21 +133,21 @@ export function DiagnosticsView({
               }`}
             />
             {monitorSummary.recording
-              ? `Recording · ${formatDuration(monitorSummary.elapsedSec)}`
-              : "Idle"}
+              ? t("recordingDuration", { duration: formatDuration(monitorSummary.elapsedSec) })
+              : t("idle")}
           </span>
           <span className="hidden md:inline-flex items-center px-2 py-0.5 rounded-full bg-elevated border border-border-subtle text-[11px] font-mono text-fg-secondary">
-            WSS: {roomState.active ? "Connected" : "Idle"} · ICE: {stats.iceConnectionState}
+            WSS: {roomState.active ? t("connected") : t("idle")} · ICE: {stats.iceConnectionState}
           </span>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
           {roomState.active && <button type="button" onClick={onBackToRoom}
-            className="rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-accent-on">Back to Voice Room</button>}
+            className="rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-accent-on">{t("backToVoiceRoom")}</button>}
           <select
             value={monitorIntervalSec}
             onChange={(e) => onSetMonitorIntervalSec(Number(e.target.value))}
-            title="Sampling interval"
+            title={t("samplingInterval")}
             className="px-2 py-1.5 rounded-lg bg-elevated border border-border-subtle font-mono text-[11px] text-fg"
           >
             {[5, 10, 15, 30].map((s) => (
@@ -164,7 +167,7 @@ export function DiagnosticsView({
               size={13}
               className={iceRestartState.status === "restarting" ? "animate-spin" : ""}
             />
-            <span>Recover connections</span>
+            <span>{t("recoverConnections")}</span>
           </button>
 
           <button
@@ -172,13 +175,13 @@ export function DiagnosticsView({
             onClick={() => onSetMonitorEnabled(!monitorEnabled)}
             className="px-2.5 py-1.5 rounded-lg bg-elevated hover:bg-highest border border-border-subtle text-[12px] text-fg transition-colors"
           >
-            {monitorEnabled ? "Stop Monitor" : "Start Monitor"}
+            {monitorEnabled ? t("stopMonitor") : t("startMonitor")}
           </button>
 
           <button
             type="button"
             onClick={() => void handleExport()}
-            title="Copy Markdown diagnostic report"
+            title={t("copyMarkdownDiagnosticReport")}
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-elevated hover:bg-highest border border-border-subtle text-[12px] text-fg transition-colors"
           >
             {exported ? (
@@ -186,54 +189,54 @@ export function DiagnosticsView({
             ) : (
               <IconDownload size={13} />
             )}
-            <span>{exported ? "Copied" : "Export"}</span>
+            <span>{exported ? t("copied") : t("export")}</span>
           </button>
         </div>
       </header>
 
       <div className="flex-1 overflow-y-auto p-5 space-y-4">
         <section className="rounded-xl border border-border-subtle bg-surface px-4 py-3">
-          <h2 className="text-[13px] font-semibold">Active Room &amp; TLS Identity</h2>
+          <h2 className="text-[13px] font-semibold">{t("activeRoomTlsIdentity")}</h2>
           {roomState.active ? (
             <dl className="mt-3 grid gap-3 text-[12px] sm:grid-cols-3">
               {[
-                ["Channel ID", roomState.channel_id],
-                ["Host Instance", roomState.host_instance_id],
-                ["Listen Addr", roomState.listen_addr],
-                ["TLS Fingerprint (SHA-256)", roomState.fingerprint],
-                ["Invite Code", roomState.invite_code],
+                [t("channelId"), roomState.channel_id],
+                [t("hostInstance"), roomState.host_instance_id],
+                [t("listenAddr"), roomState.listen_addr],
+                [t("tlsFingerprintSha256"), roomState.fingerprint],
+                [t("inviteCode"), roomState.invite_code],
               ].map(([label, value], index) => (
                 <div key={label} className={index >= 3 ? "sm:col-span-3" : "min-w-0"}>
                   <dt className="text-[11px] text-fg-muted">{label}</dt>
                   <dd className="flex items-center justify-between gap-2">
                     <code className="select-text break-all">{value || "--"}</code>
-                    {index >= 3 && value && <CopyButton key={value} label={index === 3 ? "Copy Fingerprint" : "Copy Invite"} value={value} />}
+                    {index >= 3 && value && <CopyButton key={value} label={index === 3 ? t("copyFingerprint") : t("copyInvite")} value={value} />}
                   </dd>
                 </div>
               ))}
             </dl>
-          ) : <p className="mt-1 text-[12px] text-fg-muted">No active room</p>}
+          ) : <p className="mt-1 text-[12px] text-fg-muted">{t("noActiveRoom")}</p>}
         </section>
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           <div className="rounded-xl bg-surface border border-border-subtle p-3.5 space-y-1">
-            <div className="text-[11px] text-fg-secondary">RTC Latency</div>
+            <div className="text-[11px] text-fg-secondary">{t("rtcLatency")}</div>
             <div className="font-mono text-[20px] font-semibold tabular-nums text-fg">
               {primaryRtt !== null ? `${Math.round(primaryRtt)} ms` : "-- ms"}
             </div>
             <div className="font-mono text-[11px] text-fg-muted tabular-nums">
-              Min {monitorSummary.minRtcRttMs ?? "--"} · Avg{" "}
-              {monitorSummary.avgRtcRttMs ?? "--"} · Max{" "}
+              {t("min")} {monitorSummary.minRtcRttMs ?? "--"} {t("avg")}{" "}
+              {monitorSummary.avgRtcRttMs ?? "--"} {t("max")}{" "}
               {monitorSummary.maxRtcRttMs ?? "--"}
             </div>
           </div>
 
           <div className="rounded-xl bg-surface border border-border-subtle p-3.5 space-y-1">
-            <div className="text-[11px] text-fg-secondary">Packet Loss &amp; Jitter</div>
+            <div className="text-[11px] text-fg-secondary">{t("packetLossJitter")}</div>
             <div className="font-mono text-[20px] font-semibold tabular-nums text-fg">
               {lossPct}%
             </div>
             <div className="font-mono text-[11px] text-fg-muted tabular-nums">
-              {stats.packetsLost} lost · Jitter{" "}
+              {stats.packetsLost} {t("lostJitter")}{" "}
               {stats.jitterBufferDelayMs !== null
                 ? `${stats.jitterBufferDelayMs.toFixed(1)} ms`
                 : "--"}
@@ -241,7 +244,7 @@ export function DiagnosticsView({
           </div>
 
           <div className="rounded-xl bg-surface border border-border-subtle p-3.5 space-y-1">
-            <div className="text-[11px] text-fg-secondary">Traffic</div>
+            <div className="text-[11px] text-fg-secondary">{t("traffic")}</div>
             <div className="font-mono text-[20px] font-semibold tabular-nums text-fg">
               {formatBytes(stats.bytesSent + stats.bytesReceived)}
             </div>
@@ -249,16 +252,16 @@ export function DiagnosticsView({
               ↑ {formatBytes(stats.bytesSent)} · ↓ {formatBytes(stats.bytesReceived)}
             </div>
             <div className="font-mono text-[11px] text-fg-muted">
-              Last Δ: {monitorSummary.lastSample
+              {t("last")} {monitorSummary.lastSample
                 ? `↑ ${formatBytes(monitorSummary.lastSample.bytes_sent_delta)} · ↓ ${formatBytes(monitorSummary.lastSample.bytes_received_delta)}`
                 : "--"}
             </div>
           </div>
 
           <div className="rounded-xl bg-surface border border-border-subtle p-3.5 space-y-1">
-            <div className="text-[11px] text-fg-secondary">Session Health</div>
+            <div className="text-[11px] text-fg-secondary">{t("sessionHealth")}</div>
             <div className="font-mono text-[20px] font-semibold tabular-nums text-fg">
-              {monitorSummary.sampleCount} samples
+              {t("countSamples", { count: monitorSummary.sampleCount })}
             </div>
             <div
               className={`font-mono text-[11px] tabular-nums ${
@@ -266,14 +269,14 @@ export function DiagnosticsView({
               }`}
             >
               {monitorSummary.anomalyCount > 0
-                ? `${monitorSummary.anomalyCount} anomalies detected`
-                : "No anomalies detected"}
+                ? t("countAnomaliesDetected", { count: monitorSummary.anomalyCount })
+                : t("noAnomaliesDetected")}
             </div>
-            <div className="text-[11px] text-fg-secondary">Shortcut triggers: {shortcutToggleCount}</div>
+            <div className="text-[11px] text-fg-secondary">{t("shortcutTriggers")} {shortcutToggleCount}</div>
             {monitorSummary.logPath && (
               <div className="flex min-w-0 items-center gap-1 text-[11px] text-fg-muted">
                 <span className="min-w-0 truncate font-mono" title={monitorSummary.logPath}>{monitorSummary.logPath}</span>
-                <CopyButton key={monitorSummary.logPath} label="Copy Path" value={monitorSummary.logPath} />
+                <CopyButton key={monitorSummary.logPath} label={t("copyPath")} value={monitorSummary.logPath} />
               </div>
             )}
           </div>
@@ -282,10 +285,10 @@ export function DiagnosticsView({
         <section className="rounded-xl bg-surface border border-border-subtle overflow-hidden">
           <div className="px-4 py-3 border-b border-border-subtle flex items-center justify-between gap-2">
             <h2 className="text-[13px] font-semibold text-fg">
-              Peer Connections (Mesh)
+              {t("peerConnectionsMesh")}
             </h2>
             <span className="font-mono text-[11px] text-fg-muted">
-              Gathering: {stats.iceGatheringState} · Signaling: {stats.signalingState}
+              {t("gathering")} {stats.iceGatheringState} {t("signaling")} {stats.signalingState}
             </span>
           </div>
 
@@ -293,13 +296,13 @@ export function DiagnosticsView({
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-border-subtle text-[11px] text-fg-muted bg-base/40">
-                  <th className="px-4 py-2 font-medium">Peer</th>
-                  <th className="px-3 py-2 font-medium">State</th>
-                  <th className="px-3 py-2 font-medium">Selected Path</th>
+                  <th className="px-4 py-2 font-medium">{t("peer")}</th>
+                  <th className="px-3 py-2 font-medium">{t("state")}</th>
+                  <th className="px-3 py-2 font-medium">{t("selectedPath")}</th>
                   <th className="px-3 py-2 font-medium text-right">RTT</th>
-                  <th className="px-3 py-2 font-medium text-right">Jitter</th>
-                  <th className="px-3 py-2 font-medium text-right">Loss</th>
-                  <th className="px-4 py-2 font-medium text-right">Traffic</th>
+                  <th className="px-3 py-2 font-medium text-right">{t("jitter")}</th>
+                  <th className="px-3 py-2 font-medium text-right">{t("loss")}</th>
+                  <th className="px-4 py-2 font-medium text-right">{t("traffic")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border-subtle text-[12px] font-mono tabular-nums">
@@ -310,8 +313,8 @@ export function DiagnosticsView({
                       className="px-4 py-6 text-center font-sans text-fg-muted"
                     >
                       {roomState.active
-                        ? "No remote peer connections active yet."
-                        : "Join or host a room to inspect live WebRTC mesh metrics."}
+                        ? t("noRemotePeerConnectionsActiveYet")
+                        : t("inspectMeshHint")}
                     </td>
                   </tr>
                 ) : (
@@ -319,7 +322,7 @@ export function DiagnosticsView({
                     const pair = ps.selectedCandidatePair;
                     const pathText = pair
                       ? `${pair.localAddress} ↔ ${pair.remoteAddress} · ${pair.localCandidateType}/${pair.localProtocol}`
-                      : "Pending candidate pair";
+                      : t("pendingCandidatePair");
                     const ok = ps.connectionState === "connected";
                     return (
                       <tr key={ps.peerId} className="hover:bg-elevated/60">
@@ -367,15 +370,15 @@ export function DiagnosticsView({
           <div className="px-4 py-2.5 border-b border-border-subtle flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1">
               {[
-                { id: "reports" as const, label: `Reports (${reports.length})` },
-                { id: "logs" as const, label: `Live Logs (${logs.length})` },
+                { id: "reports" as const, label: t("reportsCount", { count: reports.length }) },
+                { id: "logs" as const, label: t("liveLogsCount", { count: logs.length }) },
                 {
                   id: "anomalies" as const,
-                  label: `Anomalies (${monitorSummary.anomalyCount})`,
+                  label: t("anomaliesCount", { count: monitorSummary.anomalyCount }),
                 },
                 {
                   id: "candidates" as const,
-                  label: `ICE Candidates (${stats.localCandidates.length}/${stats.remoteCandidates.length})`,
+                  label: t("iceCandidatesLocalRemote", { local: stats.localCandidates.length, remote: stats.remoteCandidates.length }),
                 },
               ].map((t) => (
                 <button
@@ -397,7 +400,7 @@ export function DiagnosticsView({
               <div className="flex items-center gap-1.5">
                 {(["all", "warn", "error"] as const).map((lvl) => (
                   <button
-                    key={lvl}
+                    key={t(lvl)}
                     type="button"
                     onClick={() => setLevelFilter(lvl)}
                     className={`px-2 py-0.5 rounded text-[11px] capitalize ${
@@ -406,7 +409,7 @@ export function DiagnosticsView({
                         : "text-fg-muted hover:text-fg"
                     }`}
                   >
-                    {lvl}
+                    {t(lvl)}
                   </button>
                 ))}
                 <button
@@ -414,14 +417,14 @@ export function DiagnosticsView({
                   onClick={() => onSetLoggingEnabled(!loggingEnabled)}
                   className="ml-2 px-2 py-0.5 rounded bg-elevated border border-border-subtle text-[11px] text-fg-secondary hover:text-fg"
                 >
-                  Logging: {loggingEnabled ? "On" : "Off"}
+                  {t("logging")} {loggingEnabled ? t("on") : t("off")}
                 </button>
                 <button
                   type="button"
                   onClick={onClearLogs}
                   className="px-2 py-0.5 rounded text-[11px] text-fg-muted hover:text-fg"
                 >
-                  Clear
+                  {t("clear")}
                 </button>
               </div>
             )}
@@ -431,7 +434,7 @@ export function DiagnosticsView({
             {tab === "logs" &&
               (filteredLogs.length === 0 ? (
                 <div className="py-6 text-center font-sans text-fg-muted text-[12px]">
-                  No log entries matching current filter.
+                  {t("noLogEntriesMatchingCurrentFilter")}
                 </div>
               ) : (
                 filteredLogs.map((l, idx) => (
@@ -464,7 +467,7 @@ export function DiagnosticsView({
             {tab === "anomalies" &&
               (monitorSummary.recentAnomalies.length === 0 ? (
                 <div className="py-6 text-center font-sans text-fg-muted text-[12px]">
-                  No anomalies recorded in the current session.
+                  {t("noSessionAnomalies")}
                 </div>
               ) : (
                 monitorSummary.recentAnomalies.map((a, idx) => (
@@ -481,21 +484,21 @@ export function DiagnosticsView({
               ))}
 
             {tab === "reports" && <div className="divide-y divide-border-subtle text-xs">
-              {reports.length === 0 && <p className="p-3 text-fg-muted">No member reports this session.</p>}
+              {reports.length === 0 && <p className="p-3 text-fg-muted">{t("noMemberReportsThisSession")}</p>}
               {reports.map(report => <article key={report.id} className="p-3 space-y-1">
-                <strong>{report.from_nickname}</strong> · <time>{new Date(report.ts).toLocaleTimeString()}</time>
+                <strong>{report.from_nickname}</strong> · <time>{new Date(report.ts).toLocaleTimeString(language)}</time>
                 {report.note && <p className="break-words">{report.note}</p>}
-                <p className="text-fg-secondary">{metricSummary(report.metrics)}</p>
+                <p className="text-fg-secondary">{metricSummary(report.metrics, language)}</p>
               </article>)}
             </div>}
             {tab === "candidates" && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <div className="text-fg-secondary font-sans font-medium text-[11px]">
-                    Local Candidates ({stats.localCandidates.length})
+                    {t("localCandidatesCount", { count: stats.localCandidates.length })}
                   </div>
                   {stats.localCandidates.length === 0 ? (
-                    <div className="text-fg-muted">None gathered yet.</div>
+                    <div className="text-fg-muted">{t("noneGatheredYet")}</div>
                   ) : (
                     stats.localCandidates.map((c, i) => (
                       <div
@@ -509,10 +512,10 @@ export function DiagnosticsView({
                 </div>
                 <div className="space-y-1">
                   <div className="text-fg-secondary font-sans font-medium text-[11px]">
-                    Remote Candidates ({stats.remoteCandidates.length})
+                    {t("remoteCandidatesCount", { count: stats.remoteCandidates.length })}
                   </div>
                   {stats.remoteCandidates.length === 0 ? (
-                    <div className="text-fg-muted">None received yet.</div>
+                    <div className="text-fg-muted">{t("noneReceivedYet")}</div>
                   ) : (
                     stats.remoteCandidates.map((c, i) => (
                       <div

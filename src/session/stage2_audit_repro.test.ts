@@ -179,7 +179,7 @@ test("Quick Call omits the Trusted label when history contains only a blank valu
 });
 
 // Render the application hooks, navigation and actual modal form. Stub only desktop/media APIs.
-async function handoverApp(t, ipc = () => []) {
+async function handoverApp(t, ipc = () => [], renderScreens) {
   const App = component("src/ui/RincoApp.tsx", "RincoApp");
   const Modal = component("src/ui/modals/HandoverModal.tsx", "HandoverModal");
   const calls = [], tracks = [], connections = [];
@@ -187,6 +187,7 @@ async function handoverApp(t, ipc = () => []) {
   function Form(props) { dialog = Modal(props); return null; }
   const render = mount(t, () => {
     tree = App();
+    if (renderScreens) return createElement(tree.type, { language: tree.props.language }, renderScreens(tree));
     const props = findProps(tree, p => typeof p.onRequest === "function");
     dialog = null;
     return props && createElement(Form, props);
@@ -196,7 +197,7 @@ async function handoverApp(t, ipc = () => []) {
     if (cmd === "cmd_get_stress_config") return null;
     return ipc(cmd, args);
   });
-  globalThis.document = { documentElement: { setAttribute() {} }, createElement: () => ({ pause() {}, remove() {} }) };
+  globalThis.document = Object.assign(new EventTarget(), { documentElement: { setAttribute() {} }, createElement: () => ({ pause() {}, remove() {} }) });
   globalThis.RTCPeerConnection = class {
     constructor() { connections.push(this); }
     connectionState = "new";
@@ -350,4 +351,56 @@ test("a successful migrated join clears reconnect warnings and ignores alerts fr
   await event("room://state", { ...room, signaling_reconnecting: true });
   assert.equal(session.networkAlert, null);
   assert.equal(session.roomState.host_instance_id, "new");
+});
+
+test("live language controls translate the room, open settings and existing error without replacing media", async t => {
+  const screens = {};
+  // Render the real components beneath the app's provider; only the HTML host is omitted.
+  function Inspect({ element }) {
+    screens[element.type.name] = element.type(element.props);
+    return null;
+  }
+  function inspectChildren(node) {
+    if (!isValidElement(node)) return [];
+    if (["VoiceRoomView", "SettingsModal", "Sidebar"].includes(node.type.name)) {
+      return [createElement(Inspect, { key: node.type.name, element: node })];
+    }
+    return Children.toArray(node.props.children).flatMap(inspectChildren);
+  }
+  const app = await handoverApp(t, cmd => {
+    if (cmd === "cmd_set_max_members") throw new Error("room_full");
+    return [];
+  }, inspectChildren);
+  await event("room://state", { ...app.room, mode: "ephemeral" });
+  await act(async () => app.props(p => p.onSetMaxMembers).onSetMaxMembers(8));
+  await act(async () => app.props(p => p.onOpenSettings).onOpenSettings());
+  const room = app.props(p => p.activeView).roomState;
+  const pcs = [...app.connections], tracks = [...app.tracks];
+  assert.ok(pcs.length && tracks.length);
+  const hasText = (screen, text) => findProps(screens[screen], p => p.children === text);
+  assert.ok(hasText("VoiceRoomView", "Transfer Host"));
+  assert.ok(hasText("SettingsModal", "Settings"));
+  assert.ok(app.props(p => p.children === "Room is full"));
+  const callIndex = app.calls.length;
+  await act(async () => findProps(screens.Sidebar, p => p.children === "中文").onClick());
+  assert.equal(document.documentElement.lang, "zh-CN");
+  assert.ok(hasText("VoiceRoomView", "转移房主"));
+  assert.ok(hasText("SettingsModal", "设置"));
+  assert.ok(app.props(p => p.children === "房间人数已满"));
+  assert.equal(app.calls.filter(c => c.cmd === "cmd_save_settings").at(-1).args.settings.language, "zh-CN");
+
+  const appearance = findProps(screens.SettingsModal, p => p.onClick &&
+    Children.toArray(p.children).some(el => isValidElement(el) && el.props.children === "快捷键与外观"));
+  await act(async () => appearance.onClick());
+  await act(async () => findProps(screens.SettingsModal, p => p.value === "zh-CN").onChange({ target: { value: "en" } }));
+  assert.equal(document.documentElement.lang, "en");
+  assert.ok(hasText("SettingsModal", "Appearance Theme"), "the same tab stays open");
+  assert.ok(hasText("VoiceRoomView", "Transfer Host"));
+  assert.ok(app.props(p => p.children === "Room is full"));
+  assert.deepEqual(app.calls.slice(callIndex).map(c => c.cmd), ["cmd_save_settings", "cmd_save_settings"]);
+  assert.equal(app.props(p => p.activeView).roomState, room);
+  assert.deepEqual(app.connections, pcs);
+  assert.ok(pcs.every(pc => pc.connectionState !== "closed"));
+  assert.deepEqual(app.tracks, tracks);
+  assert.ok(tracks.every(track => track.readyState === "live"));
 });

@@ -1,3 +1,4 @@
+import { useI18n } from "../i18n";
 import { useEffect, useRef } from "react";
 
 const BUFFER_SIZE = 120;
@@ -20,6 +21,7 @@ export function WaveformChart({
   strokeColor = "#818cf8",
   fillColor = "rgba(129, 140, 248, 0.2)",
 }: WaveformChartProps) {
+  const { t } = useI18n();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const labelRef = useRef<HTMLSpanElement | null>(null);
   const ringRef = useRef<Float32Array>(new Float32Array(BUFFER_SIZE));
@@ -69,7 +71,7 @@ export function WaveformChart({
         ctx.stroke();
         ctx.restore();
         if (labelRef.current) {
-          labelRef.current.textContent = "Muted · 0%";
+          labelRef.current.textContent = t("muted0");
         }
         return;
       }
@@ -85,7 +87,7 @@ export function WaveformChart({
         ctx.stroke();
         ctx.restore();
         if (labelRef.current) {
-          labelRef.current.textContent = "Idle";
+          labelRef.current.textContent = t("idle");
         }
         return;
       }
@@ -130,7 +132,7 @@ export function WaveformChart({
 
       const latestAmp = ring[(head + BUFFER_SIZE - 1) % BUFFER_SIZE];
       if (labelRef.current) {
-        labelRef.current.textContent = `Active · ${Math.round(latestAmp * 100)}%`;
+        labelRef.current.textContent = t("activeLevel", { level: Math.round(latestAmp * 100) });
       }
     };
 
@@ -181,7 +183,7 @@ export function WaveformChart({
       resizeObserver?.disconnect();
       document.removeEventListener("visibilitychange", handleVisibility);
     };
-  }, [active, inactiveState, strokeColor, fillColor]);
+  }, [active, inactiveState, strokeColor, fillColor, t]);
 
   return (
     <div className="rounded-xl bg-surface border border-border-subtle px-3 py-2 flex flex-col gap-1">
@@ -189,10 +191,10 @@ export function WaveformChart({
         <span className="text-fg-secondary font-medium">{title}</span>
         <span ref={labelRef} className="font-mono text-fg tabular-nums">
           {inactiveState === "muted"
-            ? "Muted · 0%"
+            ? t("muted0")
             : inactiveState === "disconnected" || !active
-              ? "Idle"
-              : "Active · 0%"}
+              ? t("idle")
+              : t("activeLevel", { level: 0 })}
         </span>
       </div>
       <canvas ref={canvasRef} className="block w-full h-[46px]" />

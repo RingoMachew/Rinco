@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n";
 import { useEffect, useState } from "react";
 import type { NetworkAdapterInfo, RecentRoom, RoomStateSnapshot } from "../../session/types";
 import {
@@ -38,6 +39,7 @@ interface SidebarProps {
   nickname: string;
   onSaveNickname: (next: string) => void;
   themeId: RincoThemeId;
+  onToggleLanguage: () => void;
   onCycleTheme: () => void;
   onOpenSettings: () => void;
   recentRooms?: RecentRoom[];
@@ -57,8 +59,10 @@ export function Sidebar({
   onSaveNickname,
   themeId,
   onCycleTheme,
+  onToggleLanguage,
   onOpenSettings,
 }: SidebarProps) {
+  const { language, t } = useI18n();
   const [editingNick, setEditingNick] = useState(false);
   const [nickInput, setNickInput] = useState(nickname);
 
@@ -81,7 +85,7 @@ export function Sidebar({
   };
 
   const currentThemeLabel =
-    THEME_OPTIONS.find((t) => t.id === themeId)?.label ?? "Midnight";
+    t(THEME_OPTIONS.find(option => option.id === themeId)?.label ?? "midnight");
 
   const isQuickCallActive = activeView.kind === "quick-call";
   const isDiagnosticsActive = activeView.kind === "diagnostics";
@@ -100,7 +104,7 @@ export function Sidebar({
             {roomState.active && (
               <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-online-subtle text-online-text text-[10px] font-medium">
                 <span className="w-1.5 h-1.5 rounded-full bg-online animate-pulse" />
-                Live
+                {t("live")}
               </span>
             )}
           </div>
@@ -111,7 +115,7 @@ export function Sidebar({
             title={
               activeAdapter
                 ? `${activeAdapter.name} (${activeAdapter.ip})`
-                : "No network adapter detected"
+                : t("noNetworkAdapterDetected")
             }
           >
             <span
@@ -122,11 +126,11 @@ export function Sidebar({
             <span className="font-mono tabular-nums truncate">
               {activeAdapter
                 ? `${activeAdapter.vpn_name ?? (activeAdapter.is_radmin ? "Radmin" : "LAN")} · ${activeAdapter.ip}`
-                : "No adapter"}
+                : t("noAdapterLabel")}
             </span>
           </div>
-          <button type="button" onClick={onRefreshAdapters} title="Refresh adapters"
-            aria-label="Refresh adapters" className="shrink-0 rounded p-1.5 text-fg-muted hover:bg-elevated hover:text-fg">
+          <button type="button" onClick={onRefreshAdapters} title={t("refreshAdapters")}
+            aria-label={t("refreshAdapters")} className="shrink-0 rounded p-1.5 text-fg-muted hover:bg-elevated hover:text-fg">
             <IconRefresh size={14} />
           </button>
           </div>
@@ -145,7 +149,7 @@ export function Sidebar({
             >
               <span className="flex items-center gap-2">
                 <IconBolt size={15} className={isQuickCallActive ? "text-accent-ring" : ""} />
-                <span>Quick Call</span>
+                <span>{t("quickCall")}</span>
               </span>
               {roomState.active && roomState.mode === "ephemeral" && (
                 <span className="w-2 h-2 rounded-full bg-online" />
@@ -156,12 +160,12 @@ export function Sidebar({
           <div className="space-y-1">
             <div className="flex items-center justify-between px-2.5 pb-1">
               <span className="text-[11px] font-semibold tracking-wider text-fg-muted uppercase">
-                Channels
+                {t("channels")}
               </span>
               <button
                 type="button"
                 onClick={onOpenCreateChannel}
-                title="Create Persistent Channel"
+                title={t("createPersistentChannel")}
                 className="w-5 h-5 inline-flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-elevated transition-colors"
               >
                 <IconPlus size={13} />
@@ -174,7 +178,7 @@ export function Sidebar({
                 onClick={onOpenCreateChannel}
                 className="w-full px-2.5 py-2 rounded-lg border border-dashed border-border-subtle text-left text-[12px] text-fg-muted hover:text-fg-secondary hover:border-border-strong transition-colors"
               >
-                + Add a local channel
+                {t("addALocalChannel")}
               </button>
             ) : (
               channels.map((ch) => {
@@ -207,8 +211,8 @@ export function Sidebar({
                         </div>
                         <div className="text-[11px] text-fg-muted truncate">
                           {isHostingOrJoined
-                            ? `${roomState.peers.length} online`
-                            : "Dormant"}
+                            ? t("countOnline", { count: roomState.peers.length })
+                            : t("dormant")}
                         </div>
                       </div>
                     </div>
@@ -226,7 +230,7 @@ export function Sidebar({
           <div className="space-y-1">
             <div className="px-2.5 pb-1">
               <span className="text-[11px] font-semibold tracking-wider text-fg-muted uppercase">
-                System
+                {t("system")}
               </span>
             </div>
             <button
@@ -243,7 +247,7 @@ export function Sidebar({
                   size={15}
                   className={isDiagnosticsActive ? "text-accent-ring" : ""}
                 />
-                <span>Diagnostics</span>
+                <span>{t("diagnostics")}</span>
               </span>
               {anomalyCount > 0 && (
                 <span className="px-1.5 py-0.5 rounded-full bg-warn-surface border border-warn-border text-warn-text text-[10px] font-mono tabular-nums">
@@ -278,24 +282,26 @@ export function Sidebar({
             <button
               type="button"
               onClick={() => setEditingNick(true)}
-              title="Click to edit nickname"
+              title={t("clickToEditNickname")}
               className="w-full flex items-center gap-2 px-1.5 py-1 rounded-md hover:bg-elevated transition-colors text-left"
             >
               <span className="w-6 h-6 rounded-full bg-highest border border-border-strong text-[11px] font-semibold text-fg inline-flex items-center justify-center shrink-0 uppercase">
                 {(nickname || "G").slice(0, 1)}
               </span>
               <span className="text-[12px] font-medium text-fg truncate">
-                {nickname || "Guest"}
+                {nickname || t("guest")}
               </span>
             </button>
           )}
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
+          <button type="button" onClick={onToggleLanguage} title={language === "en" ? "切换至简体中文" : "Switch to English"}
+            className="h-7 px-1 text-xs rounded-md text-fg-secondary hover:bg-elevated">{language === "en" ? "中文" : "EN"}</button>
           <button
             type="button"
             onClick={onCycleTheme}
-            title={`Switch Theme (${currentThemeLabel})`}
+            title={t("switchThemeName", { name: currentThemeLabel })}
             className="w-7 h-7 rounded-md inline-flex items-center justify-center text-fg-secondary hover:text-fg hover:bg-elevated transition-colors"
           >
             <IconPalette size={15} />
@@ -303,7 +309,7 @@ export function Sidebar({
           <button
             type="button"
             onClick={onOpenSettings}
-            title="Settings"
+            title={t("settings")}
             className="w-7 h-7 rounded-md inline-flex items-center justify-center text-fg-secondary hover:text-fg hover:bg-elevated transition-colors"
           >
             <IconSettings size={15} />

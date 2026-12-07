@@ -74,15 +74,20 @@ fn cmd_list_adapters() -> Result<Vec<NetworkAdapterInfo>, String> {
 fn cmd_load_settings(app: AppHandle, state: State<'_, AppState>) -> Result<AppSettings, String> {
     let settings = state.storage.load_settings()?;
     #[cfg(desktop)]
-    if let Some(tray) = app.try_state::<desktop::tray::TrayState>() { tray.set_close_preference(settings.minimize_to_tray_on_close); }
+    if let Some(tray) = app.try_state::<desktop::tray::TrayState>() {
+        tray.set_preferences(settings.minimize_to_tray_on_close, &settings.language).map_err(|e| e.to_string())?;
+    }
     Ok(settings)
 }
 
 #[tauri::command]
 fn cmd_save_settings(app: AppHandle, state: State<'_, AppState>, settings: AppSettings) -> Result<(), String> {
+    let settings = settings.sanitized();
     state.storage.save_settings(&settings)?;
     #[cfg(desktop)]
-    if let Some(tray) = app.try_state::<desktop::tray::TrayState>() { tray.set_close_preference(settings.minimize_to_tray_on_close); }
+    if let Some(tray) = app.try_state::<desktop::tray::TrayState>() {
+        tray.set_preferences(settings.minimize_to_tray_on_close, &settings.language).map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 
@@ -324,7 +329,7 @@ pub fn run() {
             let settings = storage.load_settings().unwrap_or_default();
             let _ = shortcuts.register_mute_shortcut(app.handle(), &settings.mute_shortcut);
             #[cfg(desktop)]
-            if !config.disable_tray { desktop::tray::install(app.handle(), settings.minimize_to_tray_on_close)?; }
+            if !config.disable_tray { desktop::tray::install(app.handle(), settings.minimize_to_tray_on_close, &settings.language)?; }
             desktop::power::start_power_monitor(app.handle())?;
 
             app.manage(Mutex::new(config));

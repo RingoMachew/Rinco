@@ -1,9 +1,11 @@
+import type { TranslationKey } from "../i18n/en";
+
 export type RincoThemeId = "midnight" | "paper" | "cyber" | "arcane";
 
 export interface ThemeOption {
   id: RincoThemeId;
-  label: string;
-  description: string;
+  label: TranslationKey;
+  description: TranslationKey;
   swatchBg: string;
   swatchAccent: string;
   waveInputStroke: string;
@@ -15,8 +17,8 @@ export interface ThemeOption {
 export const THEME_OPTIONS: ThemeOption[] = [
   {
     id: "midnight",
-    label: "Midnight",
-    description: "Neutral dark zinc",
+    label: "midnight",
+    description: "neutralDarkZinc",
     swatchBg: "#09090b",
     swatchAccent: "#4f46e5",
     waveInputStroke: "#818cf8",
@@ -26,8 +28,8 @@ export const THEME_OPTIONS: ThemeOption[] = [
   },
   {
     id: "paper",
-    label: "Paper Light",
-    description: "Crisp daylight",
+    label: "paperLight",
+    description: "crispDaylight",
     swatchBg: "#fafafa",
     swatchAccent: "#4f46e5",
     waveInputStroke: "#4f46e5",
@@ -37,8 +39,8 @@ export const THEME_OPTIONS: ThemeOption[] = [
   },
   {
     id: "cyber",
-    label: "Cyber Glow",
-    description: "Deep slate & cyan",
+    label: "cyberGlow",
+    description: "deepSlateCyan",
     swatchBg: "#050811",
     swatchAccent: "#06b6d4",
     waveInputStroke: "#22d3ee",
@@ -48,8 +50,8 @@ export const THEME_OPTIONS: ThemeOption[] = [
   },
   {
     id: "arcane",
-    label: "Arcane Violet",
-    description: "Twilight & lavender",
+    label: "arcaneViolet",
+    description: "twilightLavender",
     swatchBg: "#0c0914",
     swatchAccent: "#8b5cf6",
     waveInputStroke: "#c4b5fd",

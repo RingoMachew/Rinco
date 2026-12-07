@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n";
 import { useState } from "react";
 import { IconAlert, IconHeadphones } from "../Icons";
 
@@ -12,6 +13,7 @@ export function OutputDeviceLostModal({
   outputDevices,
   onConfirm,
 }: OutputDeviceLostModalProps) {
+  const { t } = useI18n();
   const [selectedId, setSelectedId] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -32,29 +34,29 @@ export function OutputDeviceLostModal({
         <div className="px-5 py-4 border-b border-border-subtle flex items-center gap-2.5 bg-warn-surface/60">
           <IconAlert size={18} className="text-warn shrink-0" />
           <h2 className="text-[15px] font-semibold text-fg">
-            Output Device Disconnected
+            {t("outputDeviceDisconnected")}
           </h2>
         </div>
 
         <div className="p-5 space-y-4">
           <p className="text-[13px] text-fg-secondary leading-relaxed">
-            Your selected output device was disconnected. To prevent audio from automatically switching to your built-in speakers, room playback has been paused.
+            {t("outputDisconnectedHint")}
           </p>
 
           <label className="block space-y-1.5">
             <span className="text-[11px] font-medium text-fg-secondary flex items-center gap-1.5">
               <IconHeadphones size={13} />
-              <span>Select Output Device to Resume</span>
+              <span>{t("selectOutputDeviceToResume")}</span>
             </span>
             <select
               value={selectedId}
               onChange={(e) => setSelectedId(e.target.value)}
               className="w-full px-3 py-2 rounded-lg bg-elevated border border-border-subtle text-[13px] text-fg"
             >
-              <option value="">System Default Speaker</option>
+              <option value="">{t("systemDefaultSpeaker")}</option>
               {outputDevices.map((d) => (
                 <option key={d.deviceId} value={d.deviceId}>
-                  {d.label || `Output (${d.deviceId.slice(0, 8)})`}
+                  {d.label || t("outputId", { id: d.deviceId.slice(0, 8) })}
                 </option>
               ))}
             </select>
@@ -68,7 +70,7 @@ export function OutputDeviceLostModal({
             onClick={() => void handleConfirm()}
             className="px-4 py-1.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-accent-on text-[13px] font-medium"
           >
-            {submitting ? "Resuming..." : "Confirm & Resume Playback"}
+            {submitting ? t("resuming") : t("confirmResumePlayback")}
           </button>
         </div>
       </div>

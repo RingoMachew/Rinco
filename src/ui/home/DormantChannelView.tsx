@@ -1,3 +1,4 @@
+import { useI18n, type TranslationKey } from "../../i18n";
 import { toFriendlyError } from "../../session/errorTranslator";
 import { useState } from "react";
 import { IconEye, IconEyeOff, IconHash, IconLock, IconRadio, IconRefresh } from "../Icons";
@@ -18,27 +19,28 @@ export function DormantChannelView({
   onStartAsHost,
   onReconnectLastHost,
 }: DormantChannelViewProps) {
+  const { language, t } = useI18n();
   const [password, setPassword] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [showPwd, setShowPwd] = useState(false);
   const [probing, setProbing] = useState(false);
-  const [probeNote, setProbeNote] = useState(
-    "No active host detected on this local channel.",
-  );
+  const [probeNote, setProbeNote] = useState<TranslationKey>("noActiveHost");
+  const [probeError, setProbeError] = useState("");
 
   const handleProbe = async () => {
     setProbing(true);
-    setProbeNote("Probing the last known host...");
+    setProbeError("");
+    setProbeNote("probingTheLastKnownHost");
     try {
       if (channel.inviteCode) {
         await onReconnectLastHost(channel, password);
       } else {
         await new Promise((r) => setTimeout(r, 450));
-        setProbeNote("No active host responded. You can start hosting below.");
+        setProbeNote("noHostResponse");
       }
     } catch (err) {
-      setProbeNote(toFriendlyError(String(err)).suggestion);
+      setProbeError(String(err));
     } finally {
       setProbing(false);
     }
@@ -51,18 +53,18 @@ export function DormantChannelView({
           <IconHash size={16} className="text-fg-muted" />
           <h1 className="text-[15px] font-semibold text-fg">{channel.name}</h1>
           <span className="px-2 py-0.5 rounded-full bg-elevated border border-border-subtle text-[11px] text-fg-muted">
-            Dormant
+            {t("dormant")}
           </span>
         </div>
         <div className="flex items-center gap-3 text-xs">
-          {confirmDelete && <button disabled={deleting} onClick={() => setConfirmDelete(false)}>Cancel</button>}
+          {confirmDelete && <button disabled={deleting} onClick={() => setConfirmDelete(false)}>{t("cancel")}</button>}
           <button disabled={busy || deleting} className="rounded border border-danger-border px-2 py-1 text-danger-text"
             onClick={async () => {
               if (!confirmDelete) { setConfirmDelete(true); return; }
               setDeleting(true);
               try { await onDelete(channel.channelId); }
               finally { setDeleting(false); setConfirmDelete(false); }
-            }}>{confirmDelete ? "Confirm Delete" : "Delete Channel"}</button>
+            }}>{confirmDelete ? t("confirmDelete") : t("deleteChannel")}</button>
           <span className="font-mono text-fg-muted">{channel.channelId}</span>
         </div>
       </header>
@@ -75,9 +77,9 @@ export function DormantChannelView({
 
           <div className="space-y-1">
             <h2 className="text-[16px] font-semibold text-fg">
-              Channel is currently dormant
+              {t("channelIsCurrentlyDormant")}
             </h2>
-            <p className="text-[12px] text-fg-secondary">{probeNote}</p>
+            <p className="text-[12px] text-fg-secondary">{probeError ? toFriendlyError(probeError, language).suggestion : t(probeNote)}</p>
           </div>
 
           <div className="relative flex items-center text-left">
@@ -90,13 +92,13 @@ export function DormantChannelView({
               maxLength={64}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="Channel password (optional)"
+              placeholder={t("channelPasswordOptional")}
               className="w-full pl-9 pr-9 py-2 rounded-lg bg-elevated border border-border-subtle text-[13px] text-fg placeholder:text-fg-muted focus:outline-none focus:border-accent"
             />
             <button
               type="button"
               onClick={() => setShowPwd((v) => !v)}
-              title={showPwd ? "Hide password" : "Show password"}
+              title={showPwd ? t("hidePassword") : t("showPassword")}
               className="absolute right-2.5 text-fg-muted hover:text-fg p-1"
             >
               {showPwd ? <IconEyeOff size={14} /> : <IconEye size={14} />}
@@ -110,7 +112,7 @@ export function DormantChannelView({
               onClick={() => void onStartAsHost(channel, password)}
               className="flex-1 py-2 px-4 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-accent-on text-[13px] font-medium transition-colors"
             >
-              {busy ? "Starting..." : "Start as Host"}
+              {busy ? t("starting") : t("startAsHost")}
             </button>
             <button
               type="button"
@@ -119,12 +121,12 @@ export function DormantChannelView({
               className="inline-flex items-center justify-center gap-1.5 py-2 px-3.5 rounded-lg bg-highest hover:bg-border-strong disabled:opacity-50 border border-border-subtle text-fg text-[13px] font-medium transition-colors"
             >
               <IconRefresh size={14} className={probing ? "animate-spin" : ""} />
-              <span>{channel.inviteCode ? "Reconnect" : "Probe Again"}</span>
+              <span>{channel.inviteCode ? t("reconnect") : t("probeAgain")}</span>
             </button>
           </div>
 
           <p className="text-[11px] text-fg-muted">
-            Once you start hosting, share the invite code or let peers reconnect once V2 auto-discovery is enabled.
+            {t("dormantInviteHint")}
           </p>
         </div>
       </div>

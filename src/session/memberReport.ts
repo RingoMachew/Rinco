@@ -1,3 +1,4 @@
+import { translate, type AppLanguage } from "../i18n/translate.ts";
 import type { MemberReportMetrics, VoiceStatsSnapshot } from "./types";
 
 const iceStates = ["idle", "new", "checking", "connected", "completed", "disconnected", "failed", "closed"];
@@ -29,7 +30,10 @@ export function reportMetrics(stats: VoiceStatsSnapshot, rtt: number | null, pat
     jitter_ms: jitters.length ? Math.max(...jitters) : null, ice_state: stats.iceConnectionState, media_path_status: path });
 }
 
-export function metricSummary(m: MemberReportMetrics) {
+export function metricSummary(m: MemberReportMetrics, language: AppLanguage = "en") {
   const value = (n: number | null, unit: string) => n == null ? "—" : `${Number(n.toFixed(2))}${unit}`;
-  return `RTT ${value(m.rtt_ms, " ms")} · Loss ${value(m.packet_loss_pct, "%")} · Jitter ${value(m.jitter_ms, " ms")} · ICE ${m.ice_state} · Media Path ${m.media_path_status}`;
+  return translate(language, "reportMetrics", {
+    rtt: value(m.rtt_ms, " ms"), loss: value(m.packet_loss_pct, "%"), jitter: value(m.jitter_ms, " ms"),
+    ice: m.ice_state, path: m.media_path_status,
+  });
 }

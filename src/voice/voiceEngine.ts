@@ -18,6 +18,7 @@ import { PeerSession, type PeerSessionHost } from "./peerSession.ts";
 import { createSyntheticAudioSource, type SyntheticAudioSource } from "./syntheticAudio.ts";
 
 export interface IceRestartFeedback {
+  peerId?: string;
   status: IceRestartStatus;
   message: string;
 }
@@ -474,7 +475,7 @@ export class VoiceEngine {
         this.sessions.delete(pid);
       }
 
-      const session = new PeerSession(localPeerId, pid, generation, track, stream, this.peerHost());
+      const session = new PeerSession(localPeerId, pid, generation, track, stream, this.peerHost(pid));
       session.setPeerVolume(this.peerVolumes.get(pid) ?? 1.0);
       this.sessions.set(pid, session);
       session.scheduleRecovery(8000);
@@ -491,7 +492,7 @@ export class VoiceEngine {
     }
   }
 
-  private peerHost(): PeerSessionHost {
+  private peerHost(peerId: string): PeerSessionHost {
     return {
       canSignal: () => !this.signalingReconnecting,
       onPeerConnected: (pid) => this.rebuilds.delete(pid),
@@ -504,7 +505,7 @@ export class VoiceEngine {
         void this.emitStats();
       },
       onIceRestartState: (status, message) => {
-        this.callbacks.onIceRestartState?.({ status, message });
+        this.callbacks.onIceRestartState?.({ status, message, peerId });
       },
       getEffectiveOutputGain: (peerVol) => this.getEffectiveOutputGain(peerVol),
       getOutputDeviceId: () => this.outputDeviceId,
@@ -531,7 +532,7 @@ export class VoiceEngine {
     }
     this.rebuilds.set(peerId, { attempts: (budget?.attempts ?? 0) + 1, lastAt: now });
     old.dispose();
-    const session = new PeerSession(old.localPeerId, peerId, 1, track, stream, this.peerHost());
+    const session = new PeerSession(old.localPeerId, peerId, 1, track, stream, this.peerHost(peerId));
     session.setPeerVolume(this.getPeerVolume(peerId));
     this.sessions.set(peerId, session);
     session.scheduleRecovery(8000);

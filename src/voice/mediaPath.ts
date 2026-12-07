@@ -1,3 +1,4 @@
+import { localizeMessage, translate, type Translator, type AppLanguage } from "../i18n/translate.ts";
 import type {
   NetworkAdapterInfo,
   NetworkStatusEvent,
@@ -68,20 +69,22 @@ export function evaluateMediaPath(
   stats: VoiceStatsSnapshot,
   adapters: NetworkAdapterInfo[],
   networkStatus: NetworkStatusEvent,
+  language?: AppLanguage,
 ): MediaPathState {
+  const t: Translator = (key, params) => translate(language ?? "zh-CN", key, params);
   if (!roomState.active || stats.peerStats.length === 0) {
     return {
       status: "idle",
-      label: "未通话",
-      detail: "当前未建立远端 P2P 语音会话。",
+      label: t("noActiveCall"),
+      detail: t("noActivePeerSession"),
     };
   }
 
   if (!networkStatus.ok) {
     return {
       status: "network_changed",
-      label: "网络已变化",
-      detail: networkStatus.reason || "Radmin VPN 或监听网卡已掉线。",
+      label: t("networkChanged"),
+      detail: (language !== "en" && localizeMessage(language ?? "zh-CN", networkStatus.reason)) || t("vpnAdapterOffline"),
     };
   }
 
@@ -94,8 +97,8 @@ export function evaluateMediaPath(
   if (pairs.length === 0) {
     return {
       status: "connecting",
-      label: "正在建连",
-      detail: "正在进行 P2P ICE 打洞协商，尚未选中媒体通道。",
+      label: t("connecting"),
+      detail: t("iceNegotiationHint"),
     };
   }
 
@@ -105,14 +108,15 @@ export function evaluateMediaPath(
       const vpnName = adapter.vpn_name ?? "Radmin";
       return {
         status: "verified_radmin",
-        label: `${vpnName} Verified`,
-        detail: `Direct media via ${vpnName} (${pair.localAddress} -> ${pair.remoteAddress})`,
+        label: translate(language ?? "en", "vpnVerified", { vpn: vpnName }),
+        detail: translate(language ?? "en", "directMediaViaVpnPair", { vpn: vpnName, pair: `${pair.localAddress} -> ${pair.remoteAddress}` }),
       };
     }
   }
 
   const primaryPair = pairs[0];
   const hasOtherVpn = virtualAdapters.some(a => !a.is_radmin);
+  const pair = `${primaryPair.localAddress} -> ${primaryPair.remoteAddress}`;
   const isMdnsHidden =
     primaryPair.localAddress.includes(".local") ||
     primaryPair.localAddress.includes("?") ||
@@ -121,10 +125,7 @@ export function evaluateMediaPath(
 
   return {
     status: "unverified",
-    label: "媒体路径未验证",
-    detail: isMdnsHidden
-      ? `P2P 语音已建连，但 WebView2 mDNS 隐私保护隐藏了明文 IP (${primaryPair.localAddress} -> ${primaryPair.remoteAddress})，属于正常现象`
-      : hasOtherVpn ? `No matching local VPN adapter (${primaryPair.localAddress} -> ${primaryPair.remoteAddress})`
-        : `P2P 语音已建连，当前候选地址未命中本机 Radmin 网卡 (${primaryPair.localAddress} -> ${primaryPair.remoteAddress})`,
+    label: t("pathUnverified"),
+    detail: t(isMdnsHidden ? "mdnsPathHint" : hasOtherVpn ? "noMatchingLocalVpnAdapterPair" : "noRadminMatch", { pair }),
   };
 }

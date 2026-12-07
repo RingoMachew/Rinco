@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n";
 import type { MemberReportEvent, MemberReportMetrics } from "../../session/types";
 import { useSpeakingMembers } from "../../voice/speaking";
 import { reportMetrics, metricSummary } from "../../session/memberReport";
@@ -109,6 +110,7 @@ export function VoiceRoomView({
   onLeaveRoom,
   onOpenDiagnostics,
 }: VoiceRoomViewProps) {
+  const { language, t } = useI18n();
   const [reportOpen, setReportOpen] = useState(false);
   const speaking = useSpeakingMembers(roomState, muted, sampleMemberAmplitude);
   useEffect(() => { setReportOpen(false); }, [
@@ -132,8 +134,8 @@ export function VoiceRoomView({
     stats.selectedCandidatePair?.currentRoundTripTimeMs ?? roomState.last_rtt_ms;
 
   const mediaPath = useMemo(
-    () => evaluateMediaPath(roomState, stats, adapters, networkStatus),
-    [roomState, stats, adapters, networkStatus],
+    () => evaluateMediaPath(roomState, stats, adapters, networkStatus, language),
+    [roomState, stats, adapters, networkStatus, language],
   );
 
   const handleCopyInvite = async () => {
@@ -144,7 +146,7 @@ export function VoiceRoomView({
   };
 
   const titleLabel =
-    channelDisplayName || roomState.channel_id || "Voice Room";
+    channelDisplayName || roomState.channel_id || t("voiceRoom");
   const isPersistent = roomState.mode === "persistent";
   const hasRemotePeers = roomState.peers.length > 1;
 
@@ -170,12 +172,12 @@ export function VoiceRoomView({
     mediaPath.status === "verified_radmin"
       ? mediaPath.label
       : mediaPath.status === "unverified"
-        ? "Path Unverified"
+        ? t("pathUnverified")
         : mediaPath.status === "connecting"
-          ? "Connecting..."
+          ? t("connecting")
           : mediaPath.status === "network_changed"
-            ? "Network Changed"
-            : "Waiting";
+            ? t("networkChanged")
+            : t("waiting");
 
   return (
     <div className="h-full flex flex-col min-h-0">
@@ -188,12 +190,12 @@ export function VoiceRoomView({
 
           {roomState.role === "host" ? (
             <label
-              title="Adjust room capacity (2–10)"
+              title={t("adjustRoomCapacity210")}
               className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-elevated border border-border-subtle text-[11px] font-mono tabular-nums text-fg-secondary shrink-0"
             >
               <span>{roomState.peers.length} /</span>
               <select
-                aria-label="Max room members"
+                aria-label={t("maxRoomMembers")}
                 value={roomState.max_members}
                 onChange={(e) => void onSetMaxMembers(Number(e.target.value))}
                 className="bg-transparent text-fg font-mono focus:outline-none cursor-pointer"
@@ -218,13 +220,13 @@ export function VoiceRoomView({
 
           {isPersistent && (
             <span className="px-2 py-0.5 rounded-full bg-elevated border border-border-subtle text-[11px] text-fg-secondary shrink-0">
-              Persistent
+              {t("persistent")}
             </span>
           )}
 
           {roomState.password_protected && (
             <span
-              title="Password protected room"
+              title={t("passwordProtectedRoom")}
               className="text-fg-muted inline-flex items-center"
             >
               <IconLock size={13} />
@@ -244,7 +246,7 @@ export function VoiceRoomView({
 
         <div className="flex items-center gap-2 shrink-0">
           {roomState.active && roomState.role === "peer" && <button type="button"
-            className="rounded-lg border border-border-subtle px-3 py-1.5 text-xs" onClick={() => setReportOpen(true)}>Report Issue</button>}
+            className="rounded-lg border border-border-subtle px-3 py-1.5 text-xs" onClick={() => setReportOpen(true)}>{t("reportIssue")}</button>}
           {roomState.invite_code && (
             <button
               type="button"
@@ -252,7 +254,7 @@ export function VoiceRoomView({
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-elevated hover:bg-highest border border-border-subtle text-[12px] font-medium text-fg transition-colors"
             >
               {copied ? <IconCheck size={13} className="text-online" /> : <IconCopy size={13} />}
-              <span>{copied ? "Copied" : "Copy Invite"}</span>
+              <span>{copied ? t("copied") : t("copyInvite")}</span>
             </button>
           )}
 
@@ -262,9 +264,9 @@ export function VoiceRoomView({
               onClick={onTransferHost}
               disabled={roomState.peers.length < 2 || transferPending}
               className="px-2.5 py-1.5 rounded-lg text-[12px] font-medium text-fg-secondary hover:text-fg hover:bg-elevated transition-colors"
-              title={roomState.peers.length < 2 ? "Another member must be online" : "Transfer this room to another member"}
+              title={roomState.peers.length < 2 ? t("anotherMemberMustBeOnline") : t("transferThisRoomToAnotherMember")}
             >
-              Transfer Host
+              {t("transferHost")}
             </button>
           )}
 
@@ -272,7 +274,7 @@ export function VoiceRoomView({
             <button
               type="button"
               onClick={() => setShowChatPanel((v) => !v)}
-              title="Toggle Channel Chat Panel"
+              title={t("toggleChannelChatPanel")}
               className={`w-8 h-8 rounded-lg inline-flex items-center justify-center border transition-colors ${
                 showChatPanel
                   ? "bg-highest border-border-strong text-fg"
@@ -289,7 +291,7 @@ export function VoiceRoomView({
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-danger-surface hover:bg-danger/25 border border-danger-border text-danger-text text-[12px] font-medium transition-colors"
           >
             <IconLogOut size={13} />
-            <span>Leave</span>
+            <span>{t("leave")}</span>
           </button>
         </div>
       </header>
@@ -299,10 +301,10 @@ export function VoiceRoomView({
         onSend={onSendReport} onClose={() => setReportOpen(false)}/>}
       {roomState.role === "host" && latestReport && <aside role="status"
         className="flex items-center justify-between gap-3 border-b border-warn-border bg-warn-surface px-5 py-2 text-xs text-warn-text">
-        <div className="min-w-0 break-words"><strong>{latestReport.from_nickname}</strong> · {latestReport.note || "Issue reported"}
-          <div>{metricSummary(latestReport.metrics)}</div></div>
-        <button className="shrink-0" onClick={onViewReports}>View in Diagnostics</button>
-        <button onClick={onDismissReport}>Dismiss</button>
+        <div className="min-w-0 break-words"><strong>{latestReport.from_nickname}</strong> · {latestReport.note || t("issueReported")}
+          <div>{metricSummary(latestReport.metrics, language)}</div></div>
+        <button className="shrink-0" onClick={onViewReports}>{t("viewInDiagnostics")}</button>
+        <button onClick={onDismissReport}>{t("dismiss")}</button>
       </aside>}
       {showPathDetail && (
         <div
@@ -323,14 +325,17 @@ export function VoiceRoomView({
             onClick={() => setShowPathDetail(false)}
             className="text-[11px] opacity-75 hover:opacity-100 shrink-0"
           >
-            Hide
+            {t("hide")}
           </button>
         </div>
       )}
 
       {iceRestartState.status !== "idle" && iceRestartState.message && (
         <div className="px-5 py-1.5 bg-elevated border-b border-border-subtle text-[11px] text-fg-secondary font-mono">
-          ICE Recovery ({iceRestartState.status}): {iceRestartState.message}
+          {t("iceRecovery", { status: t(iceRestartState.status),
+            message: iceRestartState.peerId
+              ? t(iceRestartState.status === "restarting" ? "iceReconnecting" : iceRestartState.status === "succeeded" ? "iceRestored" : "iceFailed", { peer: iceRestartState.peerId })
+              : t("recoveryExhausted") })}
         </div>
       )}
 
@@ -375,12 +380,12 @@ export function VoiceRoomView({
                             </span>
                             {isSelf && (
                               <span className="text-[10px] px-1.5 py-0.5 rounded bg-elevated text-fg-muted">
-                                You
+                                {t("you")}
                               </span>
                             )}
                             {isHost && (
                               <span
-                                title="Room Host"
+                                title={t("roomHost")}
                                 className="text-warn inline-flex items-center"
                               >
                                 <IconCrown size={13} />
@@ -389,7 +394,7 @@ export function VoiceRoomView({
                           </div>
                           <div className="text-[11px] text-fg-muted font-mono truncate">
                             {isSelf
-                              ? roomState.listen_addr || "Local"
+                              ? roomState.listen_addr || t("local")
                               : pStats?.connectionState || "connecting"}
                           </div>
                         </div>
@@ -424,7 +429,7 @@ export function VoiceRoomView({
                           onChange={(e) =>
                             onSetPeerVolume(peer.peer_id, Number(e.target.value))
                           }
-                          aria-label={`Volume for ${displayName}`}
+                          aria-label={t("volumeForName", { name: displayName })}
                           className="flex-1 accent-accent h-1 cursor-pointer"
                         />
                         <span className="font-mono text-[11px] tabular-nums text-fg-muted w-9 text-right">
@@ -433,7 +438,7 @@ export function VoiceRoomView({
                       </div>
                     ) : (
                       <div className="pt-1 border-t border-border-subtle flex items-center justify-between text-[11px] text-fg-muted">
-                        <span>{isMicMuted ? "Microphone muted" : "Voice active"}</span>
+                        <span>{isMicMuted ? t("microphoneMuted") : t("voiceActive")}</span>
                         <span className="font-mono">{muteShortcut}</span>
                       </div>
                     )}
@@ -446,7 +451,7 @@ export function VoiceRoomView({
           <div className="shrink-0 px-5 pb-3">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-w-5xl mx-auto">
               <WaveformChart
-                title="Local Mic Input (6s)"
+                title={t("localMicInput6s")}
                 sampleFn={sampleInputAmplitude}
                 active={roomState.active}
                 inactiveState={muted ? "muted" : null}
@@ -454,7 +459,7 @@ export function VoiceRoomView({
                 fillColor={theme.waveInputFill}
               />
               <WaveformChart
-                title="Remote Voice Output (6s)"
+                title={t("remoteVoiceOutput6s")}
                 sampleFn={sampleOutputAmplitude}
                 active={roomState.active && hasRemotePeers && !deafened}
                 inactiveState={
@@ -492,25 +497,25 @@ export function VoiceRoomView({
         {isPersistent && showChatPanel && (
           <aside className="w-[296px] shrink-0 border-l border-border-subtle bg-surface flex flex-col">
             <div className="h-12 px-4 border-b border-border-subtle flex items-center justify-between">
-              <span className="text-[13px] font-semibold text-fg">Channel Chat</span>
+              <span className="text-[13px] font-semibold text-fg">{t("channelChat")}</span>
               <span className="px-2 py-0.5 rounded-full bg-elevated border border-border-subtle text-[10px] text-fg-muted">
-                7d auto-delete
+                {t("chatRetention")}
               </span>
             </div>
             <div className="flex-1 p-4 flex flex-col items-center justify-center text-center gap-2">
               <IconMessage size={20} className="text-fg-muted" />
               <div className="text-[13px] font-medium text-fg">
-                Local 7-Day Text Sync (V2)
+                {t("local7DayTextSyncV2")}
               </div>
               <p className="text-[12px] text-fg-muted leading-relaxed">
-                SQLite peer-to-peer message sync will mount directly into this panel on V2 without changing the voice layout.
+                {t("chatSyncHint")}
               </p>
             </div>
             <div className="p-3 border-t border-border-subtle">
               <input
                 type="text"
                 disabled
-                placeholder={`Message #${titleLabel} (V2)...`}
+                placeholder={t("messageChannelV2", { channel: titleLabel })}
                 className="w-full px-3 py-2 rounded-lg bg-elevated/60 border border-border-subtle text-[12px] text-fg-muted cursor-not-allowed"
               />
             </div>

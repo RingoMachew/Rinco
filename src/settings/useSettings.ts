@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import type { AppSettings } from "../session/types";
 
 const DEFAULT_SETTINGS: AppSettings = {
+  language: "en",
   sound_effects_enabled: true,
   custom_join_sound_name: null,
   preferred_interface_ip: null,
@@ -40,6 +41,7 @@ function sanitizeSettings(raw: Partial<AppSettings>): AppSettings {
   const nickname = String(merged.nickname ?? "").trim().slice(0, 24);
   return {
     ...merged,
+    language: merged.language === "zh-CN" ? "zh-CN" : "en",
     input_gain: inputGain,
     output_volume: outputVolume,
     default_unmuted_on_join: Boolean(merged.default_unmuted_on_join),

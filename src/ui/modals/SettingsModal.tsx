@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n";
 import { useEffect, useState } from "react";
 import { SoundSettings } from "./SoundSettings";
 import type {
@@ -59,6 +60,7 @@ export function SettingsModal({
   onRefreshAdapters,
   onRefreshDevices,
 }: SettingsModalProps) {
+  const { language, t } = useI18n();
   const [tab, setTab] = useState<SettingsTab>("audio");
   const [shortcutDraft, setShortcutDraft] = useState(settings.mute_shortcut);
   const [shortcutFeedback, setShortcutFeedback] = useState<{
@@ -76,7 +78,7 @@ export function SettingsModal({
     setShortcutFeedback(null);
     try {
       const reg = await onApplyShortcut(shortcutDraft.trim());
-      setShortcutFeedback({ ok: true, message: `Registered: ${reg}` });
+      setShortcutFeedback({ ok: true, message: reg });
     } catch (err) {
       setShortcutDraft(settings.mute_shortcut);
       setShortcutFeedback({ ok: false, message: String(err) });
@@ -87,7 +89,7 @@ export function SettingsModal({
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
       <div className="w-full max-w-[740px] h-[560px] rounded-xl bg-surface border border-border-strong shadow-2xl flex flex-col overflow-hidden">
         <div className="h-13 px-5 border-b border-border-subtle flex items-center justify-between shrink-0">
-          <h2 className="text-[15px] font-semibold text-fg">Settings</h2>
+          <h2 className="text-[15px] font-semibold text-fg">{t("settings")}</h2>
           <button
             type="button"
             onClick={onClose}
@@ -100,15 +102,15 @@ export function SettingsModal({
         <div className="flex-1 flex min-h-0">
           <nav className="w-[184px] shrink-0 border-r border-border-subtle p-3 space-y-1 bg-base/40">
             {[
-              { id: "audio" as const, label: "Audio", icon: IconSliders },
+              { id: "audio" as const, label: t("audio"), icon: IconSliders },
               {
                 id: "appearance" as const,
-                label: "Shortcuts & Theme",
+                label: t("shortcutsTheme"),
                 icon: IconKeyboard,
               },
               {
                 id: "network" as const,
-                label: "Network & Security",
+                label: t("networkSecurity"),
                 icon: IconShield,
               },
             ].map((item) => {
@@ -139,7 +141,7 @@ export function SettingsModal({
                   setEnabled={enabled => void onUpdateSettings({ sound_effects_enabled: enabled })} />
                 <div className="flex items-center justify-between">
                   <h3 className="text-[14px] font-semibold text-fg">
-                    Audio Devices &amp; Gain
+                    {t("audioDevicesGain")}
                   </h3>
                   <button
                     type="button"
@@ -147,12 +149,12 @@ export function SettingsModal({
                     className="inline-flex items-center gap-1 text-[11px] text-fg-secondary hover:text-fg"
                   >
                     <IconRefresh size={12} />
-                    <span>Refresh</span>
+                    <span>{t("refresh")}</span>
                   </button>
                 </div>
 
                 <label className="block space-y-1.5">
-                  <span className="text-[12px] text-fg-secondary">Input Device</span>
+                  <span className="text-[12px] text-fg-secondary">{t("inputDevice")}</span>
                   <select
                     value={settings.input_device_id ?? ""}
                     onChange={async (e) => {
@@ -162,10 +164,10 @@ export function SettingsModal({
                     }}
                     className="w-full px-3 py-2 rounded-lg bg-elevated border border-border-subtle text-[13px] text-fg"
                   >
-                    <option value="">System Default Microphone</option>
+                    <option value="">{t("systemDefaultMicrophone")}</option>
                     {inputDevices.map((d) => (
                       <option key={d.deviceId} value={d.deviceId}>
-                        {d.label || `Mic (${d.deviceId.slice(0, 8)})`}
+                        {d.label || t("micId", { id: d.deviceId.slice(0, 8) })}
                       </option>
                     ))}
                   </select>
@@ -173,7 +175,7 @@ export function SettingsModal({
 
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-[12px]">
-                    <span className="text-fg-secondary">Input Gain</span>
+                    <span className="text-fg-secondary">{t("inputGain")}</span>
                     <span className="font-mono tabular-nums text-fg">
                       {Math.round(settings.input_gain * 100)}%
                     </span>
@@ -194,7 +196,7 @@ export function SettingsModal({
                 </div>
 
                 <label className="block space-y-1.5">
-                  <span className="text-[12px] text-fg-secondary">Output Device</span>
+                  <span className="text-[12px] text-fg-secondary">{t("outputDevice")}</span>
                   <select
                     value={settings.output_device_id ?? ""}
                     onChange={async (e) => {
@@ -204,10 +206,10 @@ export function SettingsModal({
                     }}
                     className="w-full px-3 py-2 rounded-lg bg-elevated border border-border-subtle text-[13px] text-fg"
                   >
-                    <option value="">System Default Speaker</option>
+                    <option value="">{t("systemDefaultSpeaker")}</option>
                     {outputDevices.map((d) => (
                       <option key={d.deviceId} value={d.deviceId}>
-                        {d.label || `Output (${d.deviceId.slice(0, 8)})`}
+                        {d.label || t("outputId", { id: d.deviceId.slice(0, 8) })}
                       </option>
                     ))}
                   </select>
@@ -215,7 +217,7 @@ export function SettingsModal({
 
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-[12px]">
-                    <span className="text-fg-secondary">Output Volume</span>
+                    <span className="text-fg-secondary">{t("outputVolume")}</span>
                     <span className="font-mono tabular-nums text-fg">
                       {Math.round(settings.output_volume * 100)}%
                     </span>
@@ -238,10 +240,10 @@ export function SettingsModal({
                 <label className="flex items-center justify-between gap-4 px-3.5 py-3 rounded-lg bg-elevated border border-border-subtle cursor-pointer">
                   <div>
                     <div className="text-[13px] font-medium text-fg">
-                      Unmute microphone automatically on join
+                      {t("unmuteMicrophoneAutomaticallyOnJoin")}
                     </div>
                     <div className="text-[11px] text-fg-muted">
-                      Keep off if you prefer joining rooms muted by default.
+                      {t("keepOffIfYouPreferJoining")}
                     </div>
                   </div>
                   <input
@@ -258,24 +260,24 @@ export function SettingsModal({
 
                 <div className="pt-2 border-t border-border-subtle space-y-3">
                   <h4 className="text-[13px] font-semibold text-fg">
-                    3A Processing &amp; Low-Latency Tuning
+                    {t("audioProcessing")}
                   </h4>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     {[
                       {
                         key: "echo_cancellation" as const,
-                        label: "Echo Cancellation (AEC)",
+                        label: t("echoCancellationAec"),
                         val: settings.echo_cancellation,
                       },
                       {
                         key: "noise_suppression" as const,
-                        label: "Noise Suppression (NS)",
+                        label: t("noiseSuppressionNs"),
                         val: settings.noise_suppression,
                       },
                       {
                         key: "auto_gain_control" as const,
-                        label: "Auto Gain Control (AGC)",
+                        label: t("autoGainControlAgc"),
                         val: settings.auto_gain_control,
                       },
                     ].map((item) => (
@@ -301,10 +303,10 @@ export function SettingsModal({
                   <label className="flex items-center justify-between gap-4 px-3.5 py-2.5 rounded-lg bg-elevated border border-border-subtle cursor-pointer">
                     <div>
                       <div className="text-[12px] font-medium text-fg">
-                        Opus Low Latency (10ms + FEC)
+                        {t("opusLowLatency10msFec")}
                       </div>
                       <div className="text-[11px] text-fg-muted">
-                        Injects minptime=10;useinbandfec=1;stereo=0 into Opus SDP.
+                        {t("injectsMinptime10Useinbandfec1Stereo")}
                       </div>
                     </div>
                     <input
@@ -319,7 +321,7 @@ export function SettingsModal({
 
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between text-[12px]">
-                      <span className="text-fg-secondary">Playout Delay Hint</span>
+                      <span className="text-fg-secondary">{t("playoutDelayHint")}</span>
                       <span className="font-mono tabular-nums text-fg">
                         {settings.playout_delay_ms} ms
                       </span>
@@ -344,12 +346,20 @@ export function SettingsModal({
 
             {tab === "appearance" && (
               <>
+                <label className="flex items-center justify-between text-sm">
+                  {t("language")}
+                  <select value={language} onChange={e => void onUpdateSettings({ language: e.target.value === "zh-CN" ? "zh-CN" : "en" })}
+                    className="rounded-lg border border-border-subtle bg-elevated px-3 py-2">
+                    <option value="en" lang="en">English</option>
+                    <option value="zh-CN" lang="zh-CN">简体中文</option>
+                  </select>
+                </label>
                 <div className="space-y-2.5">
                   <h3 className="text-[14px] font-semibold text-fg">
-                    Global Mute Shortcut
+                    {t("globalMuteShortcut")}
                   </h3>
                   <p className="text-[12px] text-fg-secondary">
-                    Works globally while gaming (e.g. Ctrl+Shift+M, Alt+M).
+                    {t("worksGloballyWhileGamingEG")}
                   </p>
                   <div className="flex items-center gap-2">
                     <input
@@ -364,10 +374,10 @@ export function SettingsModal({
                       onClick={() => void handleShortcutSave()}
                       className="px-3.5 py-2 rounded-lg bg-accent hover:bg-accent-hover text-accent-on text-[12px] font-medium"
                     >
-                      Apply
+                      {t("apply")}
                     </button>
                   </div>
-                  <p className="text-[11px] text-fg-muted">Triggered: {shortcutToggleCount} times</p>
+                  <p className="text-[11px] text-fg-muted">{t("triggeredCountTimes", { count: shortcutToggleCount })}</p>
                   {shortcutFeedback && (
                     <div
                       className={`px-3 py-2 rounded-lg text-[11px] font-mono border ${
@@ -376,16 +386,16 @@ export function SettingsModal({
                           : "bg-danger-surface border-danger-border text-danger-text"
                       }`}
                     >
-                      {shortcutFeedback.message}
+                      {shortcutFeedback.ok ? t("registeredShortcut", { shortcut: shortcutFeedback.message }) : shortcutFeedback.message}
                     </div>
                   )}
                 </div>
 
                 <section className="space-y-2.5 pt-2 border-t border-border-subtle">
-                  <h3 className="text-[14px] font-semibold text-fg">Desktop &amp; Privacy</h3>
+                  <h3 className="text-[14px] font-semibold text-fg">{t("desktopPrivacy")}</h3>
                   {([
-                    ["minimize_to_tray_on_close", "Minimize to system tray on close"],
-                    ["auto_mute_on_lock", "Auto-mute microphone on lock or sleep"],
+                    ["minimize_to_tray_on_close", t("minimizeToSystemTrayOnClose")],
+                    ["auto_mute_on_lock", t("autoMuteMicrophoneOnLockOr")],
                   ] as const).map(([key, label]) => (
                     <label key={key} className="flex items-center justify-between gap-3 text-sm text-fg">
                       {label}
@@ -397,7 +407,7 @@ export function SettingsModal({
 
                 <div className="space-y-2.5 pt-2 border-t border-border-subtle">
                   <h3 className="text-[14px] font-semibold text-fg">
-                    Appearance Theme
+                    {t("appearanceTheme")}
                   </h3>
                   <div className="grid grid-cols-2 gap-3">
                     {THEME_OPTIONS.map((opt) => {
@@ -424,10 +434,10 @@ export function SettingsModal({
                           </span>
                           <div className="min-w-0">
                             <div className="text-[13px] font-medium text-fg">
-                              {opt.label}
+                              {t(opt.label)}
                             </div>
                             <div className="text-[11px] text-fg-muted truncate">
-                              {opt.description}
+                              {t(opt.description)}
                             </div>
                           </div>
                         </button>
@@ -442,7 +452,7 @@ export function SettingsModal({
               <>
                 <div className="flex items-center justify-between">
                   <h3 className="text-[14px] font-semibold text-fg">
-                    Network Interface &amp; Security
+                    {t("networkInterfaceSecurity")}
                   </h3>
                   <button
                     type="button"
@@ -450,13 +460,13 @@ export function SettingsModal({
                     className="inline-flex items-center gap-1 text-[11px] text-fg-secondary hover:text-fg"
                   >
                     <IconRefresh size={12} />
-                    <span>Refresh</span>
+                    <span>{t("refresh")}</span>
                   </button>
                 </div>
 
                 <label className="block space-y-1.5">
                   <span className="text-[12px] text-fg-secondary">
-                    Preferred Listening Interface (Host)
+                    {t("preferredListeningInterfaceHost")}
                   </span>
                   <select
                     value={settings.preferred_interface_ip ?? ""}
@@ -467,7 +477,7 @@ export function SettingsModal({
                     }
                     className="w-full px-3 py-2 rounded-lg bg-elevated border border-border-subtle font-mono text-[12px] text-fg"
                   >
-                    <option value="">Auto-select (Prefer VPN adapters)</option>
+                    <option value="">{t("autoSelectPreferVpnAdapters")}</option>
                     {adapters.map((a) => (
                       <option key={`${a.name}-${a.ip}`} value={a.ip}>
                         {a.vpn_name ? `[${a.vpn_name}] ` : a.is_radmin ? "[Radmin] " : ""}
@@ -479,7 +489,7 @@ export function SettingsModal({
 
                 <label className="block space-y-1.5">
                   <span className="text-[12px] text-fg-secondary">
-                    TLS Certificate Mode
+                    {t("tlsCertificateMode")}
                   </span>
                   <select
                     value={settings.cert_mode}
@@ -491,10 +501,10 @@ export function SettingsModal({
                     className="w-full px-3 py-2 rounded-lg bg-elevated border border-border-subtle text-[13px] text-fg"
                   >
                     <option value="persistent_device">
-                      Persistent Device Certificate (recommended for reconnect)
+                      {t("persistentDeviceCertificateRecommendedForReconnect")}
                     </option>
                     <option value="ephemeral">
-                      Ephemeral Per-Room Certificate (one-time fingerprint)
+                      {t("ephemeralPerRoomCertificateOneTime")}
                     </option>
                   </select>
                 </label>
@@ -502,10 +512,10 @@ export function SettingsModal({
                 <label className="flex items-center justify-between gap-4 px-3.5 py-3 rounded-lg bg-elevated border border-border-subtle cursor-pointer">
                   <div>
                     <div className="text-[13px] font-medium text-fg">
-                      Strict Subnet Only
+                      {t("strictSubnetOnly")}
                     </div>
                     <div className="text-[11px] text-fg-muted">
-                      Only allow peers from the same VPN / LAN subnet to connect.
+                      {t("onlyAllowPeersFromTheSame")}
                     </div>
                   </div>
                   <input
@@ -530,7 +540,7 @@ export function SettingsModal({
             onClick={onClose}
             className="px-4 py-1.5 rounded-lg bg-accent hover:bg-accent-hover text-accent-on text-[13px] font-medium"
           >
-            Done
+            {t("done")}
           </button>
         </div>
       </div>

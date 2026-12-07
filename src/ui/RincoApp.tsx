@@ -1,3 +1,6 @@
+import { en } from "../i18n/en";
+import { localizeMessage } from "../i18n/translate";
+import { I18nProvider, useI18n } from "../i18n";
 import { soundEffectsAudible, useSoundEffects } from "../voice/soundEffects";
 import { HandoverModal } from "./modals/HandoverModal";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -95,6 +98,7 @@ export function RincoApp() {
     appendLog,
   );
 
+  const { language, t } = useI18n(settings.language);
   const audioOptions = useMemo(
     () => ({
       echoCancellation: settings.echo_cancellation,
@@ -282,7 +286,7 @@ export function RincoApp() {
 
   const handleStartQuickHost = async (password: string, port: number) => {
     if (!selectedIp) {
-      setError("No available network adapter found. Check your VPN or LAN adapter in Settings.");
+      setError(en.noAdapterHint);
       return;
     }
     await startHost(
@@ -319,7 +323,7 @@ export function RincoApp() {
   ) => {
     if (startImmediately) {
       if (!selectedIp) {
-        setError("No available network adapter found.");
+        setError(en.noAdapter);
         return;
       }
       const snap = await startHost(
@@ -368,7 +372,7 @@ export function RincoApp() {
     password: string,
   ) => {
     if (!selectedIp) {
-      setError("No available network adapter found.");
+      setError(en.noAdapter);
       return;
     }
     const snap = await startHost(
@@ -402,7 +406,7 @@ export function RincoApp() {
     password: string,
   ) => {
     if (!channel.inviteCode) {
-      throw new Error("No cached invite code for this channel.");
+      throw new Error(en.missingChannelInvite);
     }
     await joinRoom(
       channel.inviteCode,
@@ -411,7 +415,10 @@ export function RincoApp() {
     );
   };
 
-  const friendlyError = error ? toFriendlyError(error) : null;
+  const transferMessage = handoverState.statusMessage.startsWith("Migration failed. ")
+    ? t("migrationFailedReason", { reason: localizeMessage(language, handoverState.statusMessage.slice("Migration failed. ".length)) })
+    : localizeMessage(language, handoverState.statusMessage);
+  const friendlyError = error ? toFriendlyError(error, language) : null;
 
   const selectedChannel =
     activeView.kind === "channel"
@@ -431,50 +438,51 @@ export function RincoApp() {
 
   const globalBanner = (() => {
     if (roomState.active && roomState.signaling_reconnecting) {
-      return { tone: "warn" as const, text: "Signaling reconnecting... Active P2P voice calls are kept alive." };
+      return { tone: "warn" as const, text: t("signalingReconnectNotice") };
     }
     if (bannerDismissed) return null;
     if (!isOnline) {
       return {
         tone: "danger" as const,
-        text: "System reports offline network state. Check your VPN or LAN adapter.",
+        text: t("offlineNotice"),
       };
     }
     if (!networkStatus.ok) {
       return {
         tone: "danger" as const,
-        text: networkStatus.reason || "The network adapter went offline.",
+        text: networkStatus.reason && language === "zh-CN" ? localizeMessage(language, networkStatus.reason) : t("theNetworkAdapterWentOffline"),
       };
     }
     if (inputDeviceLost) {
       return {
         tone: "warn" as const,
-        text: "Microphone disconnected — mic locked to muted. Open Settings -> Audio to select another input device.",
+        text: t("microphoneLostNotice"),
       };
     }
     if (unexpectedDisconnect) {
       return {
         tone: "warn" as const,
-        text: "Host signaling connection interrupted. Existing peer audio may continue briefly.",
+        text: t("signalingInterrupted"),
       };
     }
     if (networkAlert) {
       return {
         tone: "warn" as const,
-        text: networkAlert.message,
+        text: networkAlert.kind === "auth_err" ? toFriendlyError(networkAlert.message, language).title : localizeMessage(language, networkAlert.message),
       };
     }
     if (roomState.mesh_warnings.length > 0) {
       const w = roomState.mesh_warnings[0];
       return {
         tone: "warn" as const,
-        text: `Mesh connectivity warning between ${w.peer_a_name} and ${w.peer_b_name}.`,
+        text: t("meshWarning", { first: w.peer_a_name, second: w.peer_b_name }),
       };
     }
     return null;
   })();
 
   return (
+    <I18nProvider language={language}>
     <div className="h-screen w-screen overflow-hidden flex bg-base text-fg">
       <Sidebar
         activeView={activeView}
@@ -489,18 +497,19 @@ export function RincoApp() {
         nickname={settings.nickname}
         onSaveNickname={(n) => void handleSaveNickname(n)}
         themeId={themeId}
+        onToggleLanguage={() => void updateSettings({ language: language === "en" ? "zh-CN" : "en" })}
         onCycleTheme={handleCycleTheme}
         onOpenSettings={() => setSettingsOpen(true)}
       />
 
       <main className="flex-1 flex flex-col min-w-0 min-h-0 relative bg-base">
-        {stress?.syntheticAudio && <div className="px-5 py-1 text-xs bg-warn-surface text-warn-text">STRESS MODE (Synthetic Audio)</div>}
+        {stress?.syntheticAudio && <div className="px-5 py-1 text-xs bg-warn-surface text-warn-text">{t("stressModeSyntheticAudio")}</div>}
         {(handoverState.statusMessage || handoverState.pendingTarget || handoverState.working) && !handoverState.migration && (
           <div role={handoverState.statusError ? "alert" : "status"} className={`flex items-center justify-between border-b px-5 py-2 text-sm ${handoverState.statusError
             ? "bg-danger-surface border-danger-border text-danger-text" : "bg-elevated border-border-subtle"}`}>
-            {handoverState.pendingTarget ? "Waiting for the member to accept the transfer…" :
-              handoverState.working ? "Transferring host…" : handoverState.statusMessage}
-            {!handoverState.pendingTarget && !handoverState.working && <button onClick={dismissHandover}>Dismiss</button>}
+            {handoverState.pendingTarget ? t("transferAwaitingMember") :
+              handoverState.working ? t("transferringHost") : transferMessage}
+            {!handoverState.pendingTarget && !handoverState.working && <button onClick={dismissHandover}>{t("dismiss")}</button>}
           </div>
         )}
         {globalBanner && (
@@ -522,7 +531,7 @@ export function RincoApp() {
                   onClick={() => setSettingsOpen(true)}
                   className="px-2.5 py-1 rounded bg-warn/20 hover:bg-warn/30 border border-warn-border text-[11px] font-medium"
                 >
-                  Select Mic
+                  {t("selectMic")}
                 </button>
               )}
               {roomState.active && (!inputDeviceLost || roomState.signaling_reconnecting) && (
@@ -535,7 +544,7 @@ export function RincoApp() {
                     size={12}
                     className={iceRestartState.status === "restarting" ? "animate-spin" : ""}
                   />
-                  <span>Retry Now</span>
+                  <span>{t("retryNow")}</span>
                 </button>
               )}
               <button
@@ -544,7 +553,7 @@ export function RincoApp() {
                 onClick={() => setBannerDismissed(true)}
                 className="text-[11px] opacity-75 hover:opacity-100 px-1"
               >
-                Dismiss
+                {t("dismiss")}
               </button>
             </div>
           </div>
@@ -660,7 +669,7 @@ export function RincoApp() {
                 if (!(await removeRecentRoom(id))) return;
                 const remaining = latestChannels.current.filter(channel => channel.channelId !== id);
                 try { window.localStorage.setItem(CHANNELS_STORAGE_KEY, JSON.stringify(remaining)); }
-                catch { setError("Could not remove the saved channel."); return; }
+                catch { setError(en.removeChannelFailed); return; }
                 setLocalChannels(remaining);
                 setActiveView(view => view.kind === "channel" && view.channelId === id ? { kind: "quick-call" } : view);
               }}
@@ -697,7 +706,7 @@ export function RincoApp() {
           key={handoverState.incomingRequest?.handover_id ?? handoverState.migration?.handover_id ?? "request"}
           peers={roomState.peers.filter(p => p.role !== "host" && p.capabilities.includes("host_handover_v1"))}
           request={handoverState.incomingRequest} migration={handoverState.migration}
-          status={handoverState.statusMessage} busy={handoverState.working}
+          status={transferMessage} busy={handoverState.working}
           onRequest={(target, stay) => { setTransferOpen(false); void requestHandover(target, stay); }}
           onAccept={(port, password) => void acceptHandover({ port, password, bindIp: selectedIp,
             certMode: settings.cert_mode, nickname: roomState.peers.find(p => p.peer_id === roomState.local_peer_id)?.nickname?.trim() || settings.nickname,
@@ -749,5 +758,6 @@ export function RincoApp() {
         }}
       />
     </div>
+    </I18nProvider>
   );
 }

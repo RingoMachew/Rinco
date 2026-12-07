@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n";
 import { useState } from "react";
 import { ListenPortField, parseListenPort } from "../ListenPortField";
 import type { HandoverRequest, MigrationInvite, PeerSummary } from "../../session/types";
@@ -15,6 +16,7 @@ interface Props {
 }
 
 export function HandoverModal({ peers, request, migration, status, busy, onRequest, onAccept, onJoin, onCancel }: Props) {
+  const { t } = useI18n();
   const [preferred, setSelected] = useState(peers[0]?.peer_id ?? "");
   const selected = peers.some(p => p.peer_id === preferred) ? preferred : peers[0]?.peer_id ?? "";
   const [stay, setStay] = useState(true);
@@ -34,34 +36,34 @@ export function HandoverModal({ peers, request, migration, status, busy, onReque
         else onRequest(selected, stay);
         setPassword("");
       }}>
-      <h2 id="transfer-title" className="text-lg font-semibold">{migration ? "Join the new host" : request ? "Become the host?" : "Transfer Host"}</h2>
+      <h2 id="transfer-title" className="text-lg font-semibold">{migration ? t("joinTheNewHost") : request ? t("becomeTheHost") : t("transferHost")}</h2>
       {request && <>
-        <p>{request.from_nickname} wants you to host channel {request.channel_id} ({request.max_members} members maximum).</p>
+        <p>{t("handoverRequest", { name: request.from_nickname, channel: request.channel_id, count: request.max_members })}</p>
         <ListenPortField value={port} onChange={setPort} />
       </>}
-      {migration && <p>New host: {migration.new_host_nickname}</p>}
-      {wantsPassword && <label className="block">{request ? "New room password (optional)" : "Room password"}
+      {migration && <p>{t("newHostPrefix")} {migration.new_host_nickname}</p>}
+      {wantsPassword && <label className="block">{request ? t("newRoomPasswordOptional") : t("roomPassword")}
         <input autoFocus={!!migration} className={field} type="password" autoComplete="new-password" value={password}
           required={!!migration} onChange={e => setPassword(e.target.value)} />
       </label>}
       {!request && !migration && <>
-        <label className="block">New host
+        <label className="block">{t("newHost")}
           <select autoFocus className={field} value={selected} onChange={e => setSelected(e.target.value)}>
             {peers.map(p => <option key={p.peer_id} value={p.peer_id}>{p.nickname || p.peer_id}</option>)}
           </select>
         </label>
-        <label className="block">After transfer
+        <label className="block">{t("afterTransfer")}
           <select className={field} value={stay ? "stay" : "leave"} onChange={e => setStay(e.target.value === "stay")}>
-            <option value="stay">Stay as member</option><option value="leave">Leave room</option>
+            <option value="stay">{t("stayAsMember")}</option><option value="leave">{t("leaveRoom")}</option>
           </select>
         </label>
       </>}
       {migration && status && <p role="status">{status}</p>}
       <div className="flex justify-end gap-3">
-        <button type="button" disabled={busy} onClick={onCancel}>{request ? "Decline" : "Cancel"}</button>
+        <button type="button" disabled={busy} onClick={onCancel}>{request ? t("decline") : t("cancel")}</button>
         <button disabled={busy || (!request && !migration && !selected)}
           className="rounded-lg bg-accent px-3 py-2 text-white disabled:opacity-50">
-          {migration ? (status ? "Retry Migration" : "Join Room") : request ? "Accept & Become Host" : "Send Transfer Request"}
+          {migration ? (status ? t("retryMigration") : t("joinRoom")) : request ? t("acceptBecomeHost") : t("sendTransferRequest")}
         </button>
       </div>
     </form>
