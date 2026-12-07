@@ -30,7 +30,7 @@ export function RincoApp() {
   const avatars = useAvatars(roomState);
   const { voice, friends, friendBypass, soundsAudible, previewSound, retryConnections,
     stress, stressPassword, settings, loaded, language, t, updateSettings, applyMuteShortcut,
-    setCustomSoundName } = useAppAudio(session);
+    rememberCloseAction, setCustomSoundName } = useAppAudio(session);
   const {
     muted,
     deafened,
@@ -307,7 +307,7 @@ export function RincoApp() {
         </div>
       </main>
 
-      <AppModals {...{session, leaveHost, setLeaveHost, transferOpen, setTransferOpen, transferMessage, selectedIp}}
+      <AppModals {...{rememberCloseAction, session, leaveHost, setLeaveHost, transferOpen, setTransferOpen, transferMessage, selectedIp}}
         settingsProps={{
           initialTab, avatar: localAvatar, avatarLoadFailed,
           onAvatarChange: img => { avatarEdited.current = true; setLocalAvatar(img); setAvatarLoadFailed(false); },

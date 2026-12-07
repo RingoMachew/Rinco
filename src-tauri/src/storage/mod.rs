@@ -36,6 +36,15 @@ impl Default for CertModeSetting {
     }
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CloseActionSetting {
+    #[default]
+    Ask,
+    Quit,
+    Minimize,
+}
+
 fn default_input_gain() -> f32 {
     1.0
 }
@@ -84,6 +93,8 @@ pub struct AppSettings {
     pub default_unmuted_on_join: bool,
     #[serde(default = "default_true")]
     pub minimize_to_tray_on_close: bool,
+    #[serde(default)]
+    pub close_action: CloseActionSetting,
     #[serde(default = "default_true")]
     pub auto_mute_on_lock: bool,
     #[serde(default = "default_max_room_members")]
@@ -142,6 +153,7 @@ impl Default for AppSettings {
             output_volume: 1.0,
             default_unmuted_on_join: true,
             minimize_to_tray_on_close: true,
+            close_action: CloseActionSetting::Ask,
             auto_mute_on_lock: true,
             max_room_members: 10,
             nickname: String::new(),
@@ -256,6 +268,13 @@ impl JsonFileStorage {
             lock: Mutex::new(false),
             writer_available: Condvar::new(),
         })
+    }
+
+    pub fn set_close_action(&self, action: CloseActionSetting) -> Result<(), String> {
+        let _permit = self.reserve_writer()?;
+        let mut state = self.read_state_unlocked()?;
+        state.settings.close_action = action;
+        self.write_state_atomic_unlocked(&state)
     }
 
     pub fn monitors_dir(&self) -> PathBuf {

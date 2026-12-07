@@ -95,7 +95,7 @@ export function AudioSharePanel({room, friends, controls}: {
         {source === "app" ? <AppCaptureControls capture={appCapture} sharing={self?.source === "app"}
           disabled={switching || !!room.signaling_reconnecting} stop={() => manage(controls.stopAudioShare())}/> : <>
         <div className="flex flex-wrap items-center gap-2">
-          <input hidden type="file" multiple accept="audio/*" ref={picker} onChange={e => {
+          <input hidden type="file" multiple accept="audio/*,video/mp4,.mp4,.m4a" ref={picker} onChange={e => {
             player.add(Array.from(e.target.files ?? [])); e.target.value = "";
           }}/>
           <button className={button} onClick={() => picker.current?.click()}>{t("addAudio")}</button>

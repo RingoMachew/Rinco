@@ -1,21 +1,23 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { act, createElement } from "react";
-import { component, event, findProps, mount, mountApp } from "./appTestHarness.mjs";
+import { component, event, findProps, mount, mountApp, mountScreens } from "./appTestHarness.mjs";
 import { useSoundEffects } from "../voice/soundEffects.ts";
 
 test("idle preview and join cue survive entry and sink rejection, and leave releases audio", async t => {
   const contexts = [];
   class SoundContext {
     closed = false;
-    started = false;
+    currentTime = 1;
+    starts = [];
+    ends = [];
     constructor() { contexts.push(this); }
     async close() { this.closed = true; }
     async resume() {}
     async setSinkId() { throw Error("device unavailable"); }
     createOscillator() {
       return { frequency: { setValueAtTime() {}, exponentialRampToValueAtTime() {} },
-        connect() {}, start: () => { this.started = true; }, stop() {} };
+        connect() {}, start: time => this.starts.push(time), stop: time => this.ends.push(time) };
     }
     createGain() { return { connect() {}, gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {},
       linearRampToValueAtTime: value => {this.peak = value;} } }; }
@@ -28,8 +30,11 @@ test("idle preview and join cue survive entry and sink rejection, and leave rele
   await act(async () => preview());
   room = {...room, active: true, channel_id: "channel", local_peer_id: "me", host_instance_id: "host"};
   await render();
-  assert.equal(contexts.length, 2);
-  assert.ok(contexts.every(c => c.started && !c.closed && c.peak === 0.28));
+  assert.equal(contexts.length, 1);
+  const [ctx] = contexts;
+  assert.deepEqual(ctx.starts, [1.04, 1.24, 1.04, 1.24]);
+  assert.equal(ctx.ends[1], 1.49);
+  assert.ok(!ctx.closed && ctx.peak === 0.55);
   room = {...room, active: false};
   await render();
   assert.ok(contexts.every(c => c.closed));
@@ -143,3 +148,61 @@ for (const passwordProtected of [true, undefined]) {
     assert.deepEqual(started, [""]);
   });
 }
+
+test("global network notices float above the main content and remain dismissible", async t => {
+  const app = await mountApp(t);
+  await event("network://status", { ok: false, reason: "offline" });
+  const overlay = app.props(p => p.className?.includes("pointer-events-none absolute"));
+  assert.ok(overlay.className.includes("[&>div]:pointer-events-auto"));
+  const dismiss = app.props(p => p.onClick && p.children === "Dismiss");
+  assert.ok(dismiss);
+  await act(async () => dismiss.onClick());
+  assert.ok(!app.props(p => p.onClick && p.children === "Dismiss"));
+});
+
+test("a protected handover requires a password or fresh explicit public consent", async t => {
+  const app = await mountApp(t);
+  await event("room://state", {...app.room, role: "peer", local_peer_id: "b"});
+  await event("room://handover", {status: "incoming_request", handover_id: "transfer", channel_id: "channel",
+    max_members: 4, mode: "persistent", password_protected: true});
+  const accept = () => app.calls.filter(c => c.cmd === "cmd_accept_handover");
+  const password = value => act(async () => app.field(p => p.type === "password").onChange({target: {value}}));
+  const check = () => act(async () => app.field(p => p.type === "checkbox").onChange({target: {checked: true}}));
+  await app.submit();
+  assert.equal(accept().length, 0);
+  await check();
+  await password("secret");
+  await password("   ");
+  assert.equal(app.field(p => p.type === "checkbox").checked, false);
+  await app.submit();
+  assert.equal(accept().length, 0);
+  await check();
+  await app.submit();
+  assert.equal(accept().length, 1);
+});
+
+test("desktop close requests support cancel, default quit and remembered minimize in settings", async t => {
+  const app = await mountScreens(t, ["Sidebar", "CloseConfirmModal", "SettingsModal"]);
+  const close = () => event("desktop://close-requested", null);
+  const click = p => act(async () => p.onClick());
+  const calls = () => app.calls.filter(c => c.cmd === "cmd_confirm_close");
+  await close();
+  assert.equal(app.find("CloseConfirmModal", p => p.type === "checkbox").checked, false);
+  await click(app.button("CloseConfirmModal", "Cancel"));
+  assert.equal(calls().length, 0);
+  await close();
+  await act(async () => app.find("CloseConfirmModal", p => p.onSubmit).onSubmit({preventDefault() {}}));
+  assert.deepEqual(calls()[0].args, {action: "quit", remember: false});
+  await close();
+  await act(async () => app.find("CloseConfirmModal", p => p.type === "checkbox").onChange({target: {checked: true}}));
+  await click(app.button("CloseConfirmModal", "Minimize to Tray"));
+  assert.deepEqual(calls()[1].args, {action: "minimize", remember: true});
+  await click(app.find("Sidebar", p => p["aria-label"] === "Edit profile picture"));
+  let previous = "minimize";
+  for (const value of ["quit", "ask", "minimize"]) {
+    const select = app.find("SettingsModal", p => p.onChange && p.value === previous);
+    await act(async () => select.onChange({target: {value}}));
+    assert.equal(app.calls.filter(c => c.cmd === "cmd_save_settings").at(-1).args.settings.close_action, value);
+    previous = value;
+  }
+});

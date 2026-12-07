@@ -47,7 +47,7 @@ pub fn run() {
             let settings = storage.load_settings().unwrap_or_default();
             let _ = shortcuts.register_mute_shortcut(app.handle(), &settings.mute_shortcut);
             #[cfg(desktop)]
-            if !config.disable_tray { desktop::tray::install(app.handle(), settings.minimize_to_tray_on_close, &settings.language)?; }
+            if !config.disable_tray { desktop::tray::install(app.handle(), settings.close_action, &settings.language)?; }
             desktop::power::start_power_monitor(app.handle())?;
 
             app.manage(Mutex::new(config));
@@ -85,6 +85,7 @@ pub fn run() {
             commands::settings::cmd_list_adapters,
             commands::settings::cmd_load_settings,
             commands::settings::cmd_save_settings,
+            commands::settings::cmd_confirm_close,
             commands::settings::cmd_sync_tray_state,
             commands::settings::cmd_load_recent_rooms,
             commands::settings::cmd_remove_recent_room,

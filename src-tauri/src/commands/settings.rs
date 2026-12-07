@@ -24,7 +24,7 @@ pub(crate) fn cmd_load_settings(app: AppHandle, state: State<'_, AppState>) -> R
     let settings = state.storage.load_settings()?;
     #[cfg(desktop)]
     if let Some(tray) = app.try_state::<desktop::tray::TrayState>() {
-        tray.set_preferences(settings.minimize_to_tray_on_close, &settings.language).map_err(|e| e.to_string())?;
+        tray.set_preferences(settings.close_action, &settings.language).map_err(|e| e.to_string())?;
     }
     Ok(settings)
 }
@@ -35,7 +35,7 @@ pub(crate) fn cmd_save_settings(app: AppHandle, state: State<'_, AppState>, sett
     state.storage.save_settings(&settings)?;
     #[cfg(desktop)]
     if let Some(tray) = app.try_state::<desktop::tray::TrayState>() {
-        tray.set_preferences(settings.minimize_to_tray_on_close, &settings.language).map_err(|e| e.to_string())?;
+        tray.set_preferences(settings.close_action, &settings.language).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -78,4 +78,34 @@ pub(crate) fn cmd_append_monitor_log(
     json_line: String,
 ) -> Result<String, String> {
     state.storage.append_monitor_line(&session_id, &json_line)
+}
+
+#[tauri::command]
+pub(crate) async fn cmd_confirm_close(
+    app: AppHandle, state: State<'_, AppState>, action: String, remember: bool,
+) -> Result<(), String> {
+    use storage::CloseActionSetting;
+    let choice = match action.as_str() {
+        "quit" => CloseActionSetting::Quit,
+        "minimize" => CloseActionSetting::Minimize,
+        _ => return Err("Invalid close action".into()),
+    };
+    #[cfg(desktop)]
+    {
+        let tray = app.try_state::<desktop::tray::TrayState>().ok_or("Tray unavailable")?;
+        if remember {
+            state.storage.set_close_action(choice)?;
+            tray.set_close_action(choice);
+        }
+        if choice == CloseActionSetting::Minimize {
+            return app.get_webview_window("main").ok_or("Window unavailable")?
+                .hide().map_err(|e| e.to_string());
+        }
+        state.capture.stop().await?;
+        tray.mark_quitting();
+        app.exit(0);
+        Ok(())
+    }
+    #[cfg(not(desktop))]
+    Err("Desktop unavailable".into())
 }

@@ -26,6 +26,7 @@ export interface AppSettings {
   output_volume: number;
   default_unmuted_on_join: boolean;
   minimize_to_tray_on_close: boolean;
+  close_action: "ask" | "quit" | "minimize";
   auto_mute_on_lock: boolean;
   max_room_members: number;
   nickname: string;

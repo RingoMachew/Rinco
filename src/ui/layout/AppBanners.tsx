@@ -89,7 +89,7 @@ export function AppBanners({session, friends, syntheticAudio, inputDeviceLost, i
     return null;
   })();
 
-  return (<>
+  return (<div className="pointer-events-none absolute inset-x-0 top-3 z-40 flex flex-col items-center gap-2 px-4 [&>div]:pointer-events-auto [&>div]:w-full [&>div]:max-w-2xl [&>div]:rounded-xl [&>div]:border [&>div]:shadow-lg [&>div]:backdrop-blur-sm">
     {friends.friendFeedback && <div role={friends.hasError ? "alert" : "status"}
       className={`flex items-center justify-between gap-3 border-b px-5 py-2 text-sm ${friends.hasError ? "bg-danger-surface border-danger-border text-danger-text" : "bg-elevated border-border-subtle"}`}>
       <span>{friends.friendFeedback}</span><button onClick={friends.dismissFeedback}>{t("dismiss")}</button>
@@ -151,7 +151,7 @@ export function AppBanners({session, friends, syntheticAudio, inputDeviceLost, i
     )}
 
     {friendlyError && (
-      <div className="mx-5 mt-3 px-4 py-2.5 rounded-xl bg-danger-surface border border-danger-border text-danger-text text-[12px] flex items-start justify-between gap-3 shrink-0">
+      <div className="px-4 py-2.5 rounded-xl bg-danger-surface border border-danger-border text-danger-text text-[12px] flex items-start justify-between gap-3 shrink-0">
         <div className="flex items-start gap-2 min-w-0">
           <IconAlert size={15} className="mt-0.5 shrink-0" />
           <div className="min-w-0">
@@ -175,5 +175,5 @@ export function AppBanners({session, friends, syntheticAudio, inputDeviceLost, i
         </button>
       </div>
     )}
-  </>);
+  </div>);
 }

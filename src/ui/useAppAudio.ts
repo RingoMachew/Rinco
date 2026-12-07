@@ -16,7 +16,7 @@ export function useAppAudio(session: ReturnType<typeof useSession>) {
   }, []);
 
   const { config: stress, password: stressPassword } = useStressConfig();
-  const { loaded, settings, updateSettings, applyMuteShortcut, setCustomSoundName } = useSettings(
+  const { loaded, settings, updateSettings, applyMuteShortcut, rememberCloseAction, setCustomSoundName } = useSettings(
     handleShortcutToggle,
     appendLog,
   );
@@ -86,5 +86,5 @@ export function useAppAudio(session: ReturnType<typeof useSession>) {
   toggleMuteRef.current = toggleMute;
 
   return { voice, friends, friendBypass, soundsAudible, previewSound, retryConnections,
-    stress, stressPassword, settings, loaded, language, t, updateSettings, applyMuteShortcut, setCustomSoundName };
+    stress, stressPassword, settings, loaded, language, t, updateSettings, applyMuteShortcut, rememberCloseAction, setCustomSoundName };
 }

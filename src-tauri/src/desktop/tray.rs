@@ -1,3 +1,5 @@
+use crate::storage::CloseActionSetting;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{
     menu::{Menu, MenuItem},
@@ -5,18 +7,8 @@ use tauri::{
     AppHandle, Emitter, Manager, Window, WindowEvent, Wry,
 };
 
-#[derive(Debug, PartialEq, Eq)]
-enum CloseAction {
-    HideToTray,
-    Quit,
-}
-
-fn decide_close_action(quitting: bool, minimize_to_tray: bool) -> CloseAction {
-    if !quitting && minimize_to_tray {
-        CloseAction::HideToTray
-    } else {
-        CloseAction::Quit
-    }
+fn decide_close_action(quitting: bool, preference: CloseActionSetting) -> CloseActionSetting {
+    if quitting { CloseActionSetting::Quit } else { preference }
 }
 
 #[derive(Debug, PartialEq)]
@@ -64,10 +56,18 @@ pub struct TrayState {
     muted: AtomicBool,
     in_room: AtomicBool,
     quitting: AtomicBool,
-    minimize_to_tray: AtomicBool,
+    close_action: Mutex<CloseActionSetting>,
 }
 
 impl TrayState {
+    pub fn set_close_action(&self, action: CloseActionSetting) {
+        *self.close_action.lock().unwrap() = action;
+    }
+
+    pub fn mark_quitting(&self) {
+        self.quitting.store(true, Ordering::Relaxed);
+    }
+
     pub fn sync(&self, muted: bool, in_room: bool) -> tauri::Result<()> {
         self.muted.store(muted, Ordering::Relaxed);
         self.in_room.store(in_room, Ordering::Relaxed);
@@ -76,8 +76,8 @@ impl TrayState {
         self.icon.set_tooltip(Some(labels.tooltip))
     }
 
-    pub fn set_preferences(&self, enabled: bool, language: &str) -> tauri::Result<()> {
-        self.minimize_to_tray.store(enabled, Ordering::Relaxed);
+    pub fn set_preferences(&self, action: CloseActionSetting, language: &str) -> tauri::Result<()> {
+        self.set_close_action(action);
         let chinese = language == "zh-CN";
         if self.chinese.load(Ordering::Relaxed) != chinese {
             let labels = tray_labels(
@@ -103,7 +103,7 @@ fn show_main(app: &AppHandle) {
     }
 }
 
-pub fn install(app: &AppHandle, minimize_to_tray: bool, language: &str) -> tauri::Result<()> {
+pub fn install(app: &AppHandle, action: CloseActionSetting, language: &str) -> tauri::Result<()> {
     let chinese = language == "zh-CN";
     let labels = tray_labels(chinese, true, false);
     let show = MenuItem::with_id(app, "show", labels.show, true, None::<&str>)?;
@@ -153,7 +153,7 @@ pub fn install(app: &AppHandle, minimize_to_tray: bool, language: &str) -> tauri
         muted: AtomicBool::new(true),
         in_room: AtomicBool::new(false),
         quitting: AtomicBool::new(false),
-        minimize_to_tray: AtomicBool::new(minimize_to_tray),
+        close_action: Mutex::new(action),
     });
     Ok(())
 }
@@ -164,13 +164,18 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
             return;
         }
         if let Some(state) = window.try_state::<TrayState>() {
-            if decide_close_action(
-                state.quitting.load(Ordering::Relaxed),
-                state.minimize_to_tray.load(Ordering::Relaxed),
-            ) == CloseAction::HideToTray
-                && window.hide().is_ok()
-            {
-                api.prevent_close();
+            let preference = *state.close_action.lock().unwrap();
+            match decide_close_action(state.quitting.load(Ordering::Relaxed), preference) {
+                CloseActionSetting::Ask => {
+                    api.prevent_close();
+                    show_main(window.app_handle());
+                    let _ = window.emit_to("main", "desktop://close-requested", ());
+                }
+                CloseActionSetting::Minimize => {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+                CloseActionSetting::Quit => {}
             }
         }
     }
@@ -181,9 +186,9 @@ mod tests {
     use super::*;
     #[test]
     fn explicit_quit_and_close_preference_determine_whether_to_hide() {
-        assert_eq!(decide_close_action(false, true), CloseAction::HideToTray);
-        for (quit, tray) in [(true, true), (true, false), (false, false)] {
-            assert_eq!(decide_close_action(quit, tray), CloseAction::Quit);
+        for action in [CloseActionSetting::Ask, CloseActionSetting::Minimize, CloseActionSetting::Quit] {
+            assert_eq!(decide_close_action(false, action), action);
+            assert_eq!(decide_close_action(true, action), CloseActionSetting::Quit);
         }
     }
     #[test]

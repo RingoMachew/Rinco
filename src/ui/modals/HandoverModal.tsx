@@ -22,6 +22,8 @@ export function HandoverModal({ peers, request, migration, status, busy, onReque
   const [stay, setStay] = useState(true);
   const [port, setPort] = useState("0");
   const [password, setPassword] = useState("");
+  const [publicHost, setPublicHost] = useState(false);
+  const needsConfirmation = !!request?.password_protected && !password.trim();
   const field = "mt-1 w-full rounded border border-border-subtle bg-base px-3 py-2 text-fg";
   const wantsPassword = request || migration?.password_required;
   return <div className="fixed inset-0 z-50 grid place-items-center bg-black/55 p-4">
@@ -30,7 +32,7 @@ export function HandoverModal({ peers, request, migration, status, busy, onReque
       onKeyDown={e => { if (e.key === "Escape" && !busy) onCancel(); }}
       onSubmit={e => {
         e.preventDefault();
-        if (busy) return;
+        if (busy || (needsConfirmation && !publicHost)) return;
         if (migration) onJoin(password);
         else if (request) onAccept(parseListenPort(port), password);
         else onRequest(selected, stay);
@@ -44,8 +46,12 @@ export function HandoverModal({ peers, request, migration, status, busy, onReque
       {migration && <p>{t("newHostPrefix")} {migration.new_host_nickname}</p>}
       {wantsPassword && <label className="block">{request ? t("newRoomPasswordOptional") : t("roomPassword")}
         <input autoFocus={!!migration} className={field} type="password" autoComplete="new-password" value={password}
-          required={!!migration} onChange={e => setPassword(e.target.value)} />
+          required={!!migration} onChange={e => { setPassword(e.target.value); if (e.target.value.trim()) setPublicHost(false); }} />
       </label>}
+      {needsConfirmation && <div className="space-y-2">
+        <p>{t("handoverProtectedHint")}</p>
+        <label><input type="checkbox" checked={publicHost} onChange={e => setPublicHost(e.target.checked)} /> {t("handoverPublicConfirm")}</label>
+      </div>}
       {!request && !migration && <>
         <label className="block">{t("newHost")}
           <select autoFocus className={field} value={selected} onChange={e => setSelected(e.target.value)}>
@@ -61,7 +67,7 @@ export function HandoverModal({ peers, request, migration, status, busy, onReque
       {migration && status && <p role="status">{status}</p>}
       <div className="flex justify-end gap-3">
         <button type="button" disabled={busy} onClick={onCancel}>{request ? t("decline") : t("cancel")}</button>
-        <button disabled={busy || (!request && !migration && !selected)}
+        <button disabled={busy || (needsConfirmation && !publicHost) || (!request && !migration && !selected)}
           className="rounded-lg bg-accent px-3 py-2 text-white disabled:opacity-50">
           {migration ? (status ? t("retryMigration") : t("joinRoom")) : request ? t("acceptBecomeHost") : t("sendTransferRequest")}
         </button>

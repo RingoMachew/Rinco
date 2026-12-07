@@ -81,16 +81,21 @@ export function SettingsAppearanceTab({
 
       <section className="space-y-2.5 pt-2 border-t border-border-subtle">
         <h3 className="text-[14px] font-semibold text-fg">{t("desktopPrivacy")}</h3>
-        {([
-          ["minimize_to_tray_on_close", t("minimizeToSystemTrayOnClose")],
-          ["auto_mute_on_lock", t("autoMuteMicrophoneOnLockOr")],
-        ] as const).map(([key, label]) => (
-          <label key={key} className="flex items-center justify-between gap-3 text-sm text-fg">
-            {label}
-            <input type="checkbox" className="accent-accent w-4 h-4" checked={settings[key]}
-              onChange={e => void onUpdateSettings({ [key]: e.target.checked })} />
-          </label>
-        ))}
+        <label className="flex items-center justify-between gap-3 text-sm">
+          {t("closePreference")}
+          <select value={settings.close_action} onChange={e => void onUpdateSettings({
+            close_action: e.target.value as typeof settings.close_action
+          })} className="rounded-lg border border-border-subtle bg-elevated px-3 py-2">
+            <option value="ask">{t("askOnClose")}</option>
+            <option value="quit">{t("quitRinco")}</option>
+            <option value="minimize">{t("hideToTray")}</option>
+          </select>
+        </label>
+        <label className="flex items-center justify-between gap-3 text-sm">
+          {t("autoMuteMicrophoneOnLockOr")}
+          <input type="checkbox" className="accent-accent w-4 h-4" checked={settings.auto_mute_on_lock}
+            onChange={e => void onUpdateSettings({ auto_mute_on_lock: e.target.checked })} />
+        </label>
       </section>
 
       <div className="space-y-2.5 pt-2 border-t border-border-subtle">

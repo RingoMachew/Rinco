@@ -38,10 +38,11 @@ const tones = { self_join: [392, 587], peer_join: [440, 523], peer_leave: [440, 
 export function useSoundEffects(room: RoomStateSnapshot, audible: boolean, name: string | null,
   outputDevice: string | null, volume: number) {
   const tracker = useRef(new MembershipSounds());
-  const playing = useRef(new Set<AudioContext>());
+  const output = useRef<{ ctx: AudioContext; ready: Promise<void> } | null>(null);
   const stop = useCallback(() => {
-    for (const ctx of playing.current) void ctx.close().catch(() => {});
-    playing.current.clear();
+    const current = output.current;
+    output.current = null;
+    if (current) void current.ctx.close().catch(() => {});
   }, []);
 
   // Cancel pending decodes as well as active sounds on deafen, leave, or output change.
@@ -53,53 +54,55 @@ export function useSoundEffects(room: RoomStateSnapshot, audible: boolean, name:
   useEffect(() => stop, [stop]);
   const play = useCallback(async (cue: Cue) => {
     if (!audible || !volume || typeof AudioContext === "undefined") return;
-    const ctx = new AudioContext();
-    playing.current.add(ctx);
-    const finish = () => {
-      if (playing.current.delete(ctx)) void ctx.close().catch(() => {});
-    };
-    try {
-      if (outputDevice && "setSinkId" in ctx) {
-        try {
-          await (ctx as AudioContext & { setSinkId(id: string): Promise<void> }).setSinkId(outputDevice);
-        } catch { /* A new context already uses the default output. */ }
-      }
-      if (!playing.current.has(ctx)) return;
-      await ctx.resume();
-      let buffer: AudioBuffer | undefined;
-      if (name && cue !== "peer_leave") {
-        try {
-          const bytes = await invoke<ArrayBuffer>("cmd_load_custom_sound");
-          if (bytes.byteLength && playing.current.has(ctx)) buffer = await ctx.decodeAudioData(bytes);
-        } catch { /* Fall back to the built-in cue for an unavailable file. */ }
-      }
-      if (!playing.current.has(ctx)) return;
+    if (!output.current) {
+      const ctx = new AudioContext();
+      const ready = outputDevice && "setSinkId" in ctx
+        ? (ctx as AudioContext & { setSinkId(id: string): Promise<void> }).setSinkId(outputDevice)
+            .catch(() => { /* Use the new context's default output. */ })
+        : Promise.resolve();
+      output.current = { ctx, ready };
+    }
+    const current = output.current;
+    const { ctx } = current;
+    await current.ready;
+    if (current !== output.current) return;
+    await ctx.resume();
+    if (current !== output.current) return;
+    let buffer: AudioBuffer | undefined;
+    if (name && cue !== "peer_leave") {
+      try {
+        const bytes = await invoke<ArrayBuffer>("cmd_load_custom_sound");
+        if (bytes.byteLength && current === output.current) buffer = await ctx.decodeAudioData(bytes);
+      } catch { /* Use the built-in cue for an unavailable file. */ }
+    }
+    if (current !== output.current) return;
+    const start = ctx.currentTime + 0.04;
+    if (buffer) {
+      const source = ctx.createBufferSource();
       const gain = ctx.createGain();
+      source.buffer = buffer;
+      gain.gain.value = Math.min(1, 0.6 * volume);
+      source.connect(gain);
       gain.connect(ctx.destination);
-      if (buffer) {
-        const source = ctx.createBufferSource();
-        source.buffer = buffer;
-        gain.gain.value = 0.35 * volume;
-        source.connect(gain);
-        source.onended = finish;
-        source.start();
-      } else {
+      source.onended = () => { source.disconnect(); gain.disconnect(); };
+      source.start(start);
+    } else {
+      tones[cue].forEach((frequency, i) => {
         const source = ctx.createOscillator();
-        const now = ctx.currentTime;
-        const [first, last] = tones[cue];
-        source.frequency.setValueAtTime(first, now);
-        source.frequency.exponentialRampToValueAtTime(last, now + 0.14);
-        gain.gain.setValueAtTime(0, now);
-        gain.gain.linearRampToValueAtTime(0.28 * volume, now + 0.015);
-        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+        const gain = ctx.createGain();
+        const onset = start + i * 0.20;
+        const end = onset + (i ? 0.25 : 0.20);
+        source.type = "triangle";
+        source.frequency.setValueAtTime(frequency, onset);
+        gain.gain.setValueAtTime(0, onset);
+        gain.gain.linearRampToValueAtTime(Math.min(1, 0.55 * volume), onset + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, end);
         source.connect(gain);
-        source.onended = finish;
-        source.start(now);
-        source.stop(now + 0.23);
-      }
-    } catch (err) {
-      finish();
-      throw err;
+        gain.connect(ctx.destination);
+        source.onended = () => { source.disconnect(); gain.disconnect(); };
+        source.start(onset);
+        source.stop(end);
+      });
     }
   }, [audible, name, outputDevice, volume]);
   useEffect(() => {

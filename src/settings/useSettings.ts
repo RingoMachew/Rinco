@@ -17,6 +17,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   output_volume: 1.0,
   default_unmuted_on_join: true,
   minimize_to_tray_on_close: true,
+  close_action: "ask",
   auto_mute_on_lock: true,
   max_room_members: 10,
   nickname: "",
@@ -138,6 +139,7 @@ export function useSettings(
 
   return {
     settings,
+    rememberCloseAction: (action: AppSettings["close_action"]) => setSettings(prev => ({ ...prev, close_action: action })),
     setCustomSoundName: (name: string | null) => setSettings(prev => ({ ...prev, custom_join_sound_name: name })),
     loaded,
     updateSettings,

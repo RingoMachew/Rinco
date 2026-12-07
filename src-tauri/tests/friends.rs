@@ -228,11 +228,14 @@ async fn tls13_optional_identity_and_live_password_exemption() {
         "auth_err"
     );
     a.store.set_friends_bypass(true).unwrap();
+    assert_eq!(admission(&h, Some(&friend), None).await.msg_type, "auth_ok");
     a.store.remove_friend(&friend.fingerprint_sha256).unwrap();
     assert_eq!(
         admission(&h, Some(&friend), None).await.msg_type,
         "auth_err"
     );
+    a.store.upsert_friend(&friend.fingerprint_sha256, "B").unwrap();
+    assert_eq!(admission(&h, Some(&friend), None).await.msg_type, "auth_ok");
     h.shutdown().await;
 }
 

@@ -187,8 +187,8 @@ test("file sharing pauses on rejection and revocation, and clears object URLs at
   const {revoked} = mediaFixture(t);
   const click = (screen,label) => act(async () => app.button(screen,label).onClick());
   await click("VoiceRoomView","Share Audio");
-  await act(async () => app.find("AudioSharePanel",p => p.accept === "audio/*").onChange({
-    target:{files:[{name:"C:/private/Track.flac"}],value:""}}));
+  await act(async () => app.find("AudioSharePanel",p => p.accept === "audio/*,video/mp4,.mp4,.m4a").onChange({
+    target:{files:[{name:"C:/private/Track.mp4"}],value:""}}));
   const player = app.props(p => p.shareControls).shareControls.player;
   await click("AudioSharePanel","Start sharing music");
   assert.deepEqual(app.calls.find(c => c.cmd === "cmd_start_audio_share").args,{source:"file",title:"Track"});

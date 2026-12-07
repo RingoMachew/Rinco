@@ -1,3 +1,6 @@
+import { listen } from "@tauri-apps/api/event";
+import { CloseConfirmModal, type CloseChoice } from "./CloseConfirmModal";
+import { useEffect, useState } from "react";
 import type { ComponentProps } from "react";
 import { useI18n } from "../../i18n";
 import type { useSession } from "../../session/useSession";
@@ -5,8 +8,9 @@ import { HandoverModal } from "./HandoverModal";
 import { SettingsModal } from "./SettingsModal";
 import { OutputDeviceLostModal } from "./OutputDeviceLostModal";
 
-export function AppModals({session, settingsProps, outputProps, leaveHost, setLeaveHost,
+export function AppModals({rememberCloseAction, session, settingsProps, outputProps, leaveHost, setLeaveHost,
   transferOpen, setTransferOpen, transferMessage, selectedIp}: {
+  rememberCloseAction: (choice: CloseChoice) => void;
   session: ReturnType<typeof useSession>;
   settingsProps: ComponentProps<typeof SettingsModal>;
   outputProps: ComponentProps<typeof OutputDeviceLostModal>;
@@ -18,6 +22,11 @@ export function AppModals({session, settingsProps, outputProps, leaveHost, setLe
   selectedIp: string;
 }) {
   const { t } = useI18n();
+  const [closeRequested, setCloseRequested] = useState(false);
+  useEffect(() => {
+    const unlisten = listen("desktop://close-requested", () => setCloseRequested(true));
+    return () => { void unlisten.then(off => off()); };
+  }, []);
   const { settings } = settingsProps;
   const { roomState, handoverState, stopRoom, dismissHandover, requestHandover,
     acceptHandover, completeHandoverJoin, rejectHandover } = session;
@@ -59,5 +68,6 @@ export function AppModals({session, settingsProps, outputProps, leaveHost, setLe
     )}
     <SettingsModal {...settingsProps} />
     <OutputDeviceLostModal {...outputProps} />
+    {closeRequested && <CloseConfirmModal onDismiss={() => setCloseRequested(false)} onRemember={rememberCloseAction} />}
   </>);
 }

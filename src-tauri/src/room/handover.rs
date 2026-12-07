@@ -31,6 +31,7 @@ pub struct Request {
     pub channel_id: String,
     pub mode: ChannelMode,
     pub max_members: usize,
+    #[serde(default)]
     pub password_protected: bool,
     #[serde(default)]
     pub audio_share_policy: AudioShareState,

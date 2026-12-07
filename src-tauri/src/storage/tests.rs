@@ -11,6 +11,27 @@ fn language_is_backward_compatible_and_normalized() {
 use super::*;
 
 #[test]
+fn legacy_close_preferences_ask_and_remember_updates_only_the_close_action() {
+    for minimize in [false, true] {
+        let settings: AppSettings = serde_json::from_value(
+            serde_json::json!({"minimize_to_tray_on_close": minimize})
+        ).unwrap();
+        assert_eq!(settings.close_action, CloseActionSetting::Ask);
+        assert_eq!(settings.minimize_to_tray_on_close, minimize);
+    }
+    let path = std::env::temp_dir().join(format!("rinco-close-{}", Uuid::new_v4()));
+    let store = JsonFileStorage::new(&path).unwrap();
+    store.save_settings(&AppSettings { nickname: "Alice".into(), ..Default::default() }).unwrap();
+    for action in [CloseActionSetting::Minimize, CloseActionSetting::Quit] {
+        store.set_close_action(action).unwrap();
+        let saved = store.load_settings().unwrap();
+        assert_eq!(saved.close_action, action);
+        assert_eq!(saved.nickname, "Alice");
+    }
+    fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
 fn json_file_storage_atomic_roundtrip_and_recent_rooms() {
     let temp_dir = std::env::temp_dir().join(format!("lan_voice_test_{}", Uuid::new_v4()));
     let storage = JsonFileStorage::new(&temp_dir).expect("create storage");
@@ -150,6 +171,7 @@ fn legacy_settings_json_without_volume_fields_defaults_safely() {
     assert!((loaded.output_volume - 1.0).abs() < f32::EPSILON);
     assert!(loaded.default_unmuted_on_join);
     assert!(loaded.minimize_to_tray_on_close);
+    assert_eq!(loaded.close_action, CloseActionSetting::Ask);
     assert!(loaded.auto_mute_on_lock);
     assert_eq!(loaded.max_room_members, 10);
     assert_eq!(loaded.nickname, "");
