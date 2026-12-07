@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod chat;
 pub mod client;
 pub mod host;
 pub mod handover;
@@ -196,6 +197,14 @@ impl RoomManager {
                     "is_deafened": is_deafened,
                 }),
             )),
+        }
+    }
+
+    pub async fn send_chat_message(&self, app: &AppHandle, text: String) -> Result<(), String> {
+        match self.active_session().await {
+            ActiveSession::Host(host) => host.chat(Some(app), &host.local_peer_id, &text).await,
+            ActiveSession::Peer(peer) => peer.send_chat(text).await,
+            ActiveSession::Idle => Err("chat_unavailable".into()),
         }
     }
 

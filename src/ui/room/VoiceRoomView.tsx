@@ -34,7 +34,11 @@ import { FriendRequests } from "../friends/FriendsView";
 import { FriendBypassToggle, type FriendBypassProps } from "../friends/FriendBypassToggle";
 import type { FriendsState } from "../../session/useFriends";
 
+import { ChatPanel } from "./ChatPanel";
+import type { RoomChat } from "../../session/useRoomChat";
+
 interface VoiceRoomViewProps {
+  chat: RoomChat;
   friends: FriendsState;
   friendBypass: FriendBypassProps;
   latestReport?: MemberReportEvent;
@@ -80,7 +84,7 @@ interface VoiceRoomViewProps {
 const CAPACITY_OPTIONS = [2, 3, 4, 5, 6, 7, 8, 9, 10];
 
 export function VoiceRoomView({
-  friends, friendBypass,
+  chat, friends, friendBypass,
   latestReport, reportUnavailable, onSendReport, onViewReports, onDismissReport,
   channelDisplayName,
   transferPending,
@@ -123,9 +127,7 @@ export function VoiceRoomView({
     roomState.host_instance_id, roomState.channel_id, roomState.local_peer_id, roomState.active,
   ]);
   const [copied, setCopied] = useState(false);
-  const [showChatPanel, setShowChatPanel] = useState(
-    roomState.mode === "persistent",
-  );
+  const supportsChat = roomState.role === "host" || roomState.peers.some(p => p.role === "host" && p.capabilities?.includes("room_chat_v1"));
   const [showPathDetail, setShowPathDetail] = useState(false);
 
   const peerStatsMap = useMemo(() => {
@@ -276,20 +278,11 @@ export function VoiceRoomView({
             </button>
           )}
 
-          {isPersistent && (
-            <button
-              type="button"
-              onClick={() => setShowChatPanel((v) => !v)}
-              title={t("toggleChannelChatPanel")}
-              className={`w-8 h-8 rounded-lg inline-flex items-center justify-center border transition-colors ${
-                showChatPanel
-                  ? "bg-highest border-border-strong text-fg"
-                  : "bg-elevated border-border-subtle text-fg-secondary hover:text-fg"
-              }`}
-            >
-              <IconMessage size={14} />
-            </button>
-          )}
+          {supportsChat && <button type="button" onClick={chat.toggle} aria-expanded={chat.chatOpen}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle px-2 py-1.5 text-xs text-fg">
+            <IconMessage size={14} />{t("roomChat")}
+            {chat.unreadCount > 0 && <span className="rounded-full bg-highest px-1.5">{chat.unreadCount}</span>}
+          </button>}
 
           <button
             type="button"
@@ -349,7 +342,7 @@ export function VoiceRoomView({
         </div>
       )}
 
-      <div className="flex-1 flex min-h-0 overflow-hidden">
+      <div className="relative flex-1 flex min-h-0 overflow-hidden">
         <div className="flex-1 flex flex-col min-h-0 min-w-0">
           <div className="flex-1 overflow-y-auto p-5">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 max-w-5xl mx-auto">
@@ -514,33 +507,8 @@ export function VoiceRoomView({
           />
         </div>
 
-        {isPersistent && showChatPanel && (
-          <aside className="w-[296px] shrink-0 border-l border-border-subtle bg-surface flex flex-col">
-            <div className="h-12 px-4 border-b border-border-subtle flex items-center justify-between">
-              <span className="text-[13px] font-semibold text-fg">{t("channelChat")}</span>
-              <span className="px-2 py-0.5 rounded-full bg-elevated border border-border-subtle text-[10px] text-fg-muted">
-                {t("chatRetention")}
-              </span>
-            </div>
-            <div className="flex-1 p-4 flex flex-col items-center justify-center text-center gap-2">
-              <IconMessage size={20} className="text-fg-muted" />
-              <div className="text-[13px] font-medium text-fg">
-                {t("local7DayTextSyncV2")}
-              </div>
-              <p className="text-[12px] text-fg-muted leading-relaxed">
-                {t("chatSyncHint")}
-              </p>
-            </div>
-            <div className="p-3 border-t border-border-subtle">
-              <input
-                type="text"
-                disabled
-                placeholder={t("messageChannelV2", { channel: titleLabel })}
-                className="w-full px-3 py-2 rounded-lg bg-elevated/60 border border-border-subtle text-[12px] text-fg-muted cursor-not-allowed"
-              />
-            </div>
-          </aside>
-        )}
+        {supportsChat && chat.chatOpen && <ChatPanel key={roomState.host_instance_id} chat={chat}
+          friends={friends.byFingerprint} reconnecting={roomState.signaling_reconnecting === true} />}
       </div>
     </div>
   );

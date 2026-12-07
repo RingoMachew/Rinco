@@ -27,6 +27,8 @@ use tokio_tungstenite::tungstenite::Message;
 use uuid::Uuid;
 
 pub struct ConnectedPeer {
+    pub(super) chat_ready: bool,
+    pub(super) chat_window: super::chat::ChatWindow,
     pub(super) last_report: Option<Instant>,
     pub summary: PeerSummary,
     pub tx: mpsc::UnboundedSender<SignalEnvelope>,
@@ -35,6 +37,7 @@ pub struct ConnectedPeer {
 }
 
 pub struct HostState {
+    pub host_chat_window: super::chat::ChatWindow,
     pub friend_requests: super::friend_signaling::HostRequests,
     pub pending_handover: Option<super::handover::PendingHandover>,
     pub transferring: bool,
@@ -92,6 +95,8 @@ impl HostRuntime {
         st.peers.insert(
             peer_id.clone(),
             ConnectedPeer {
+                chat_ready: false,
+                chat_window: Default::default(),
                 last_report: None,
                 summary: PeerSummary {
                     device_fp,
@@ -508,6 +513,7 @@ pub async fn start_host_runtime<R: tauri::Runtime>(
         auth,
         rate_limiter,
         state: RwLock::new(HostState {
+            host_chat_window: Default::default(),
             friend_requests: Default::default(),
             pending_handover: None,
             transferring: false,
@@ -1079,6 +1085,9 @@ pub(crate) async fn handle_host_ws_stream<S, R: tauri::Runtime>(
                     }),
                 ));
 
+                if let Some(peer) = runtime.state.write().await.peers.get_mut(&assigned_peer_id) {
+                    peer.chat_ready = true;
+                }
                 registered_peer_id = Some(assigned_peer_id);
                 runtime.broadcast_room_state_opt(app.as_ref()).await;
             }
@@ -1098,6 +1107,14 @@ pub(crate) async fn handle_host_ws_stream<S, R: tauri::Runtime>(
             "friend_req" | "friend_resp" => {
                 if let (Some(sender), Some(app)) = (registered_peer_id.as_deref(), app.as_ref()) {
                     let _ = runtime.route_friend(app, sender, &env).await;
+                }
+            }
+            "chat_msg" => {
+                if let Some(sender) = registered_peer_id.as_deref() {
+                    let result = runtime.chat(app.as_ref(), sender, env.payload["text"].as_str().unwrap_or("")).await;
+                    let _ = out_tx.send(SignalEnvelope::new("chat_result", json!({
+                        "request_id": env.id, "error": result.err()
+                    })));
                 }
             }
             "member_report" => {
@@ -1221,6 +1238,7 @@ mod tests {
             auth: Arc::new(RoomAuthenticator::passwordless()),
             rate_limiter: Arc::new(IpRateLimiter::new()),
             state: RwLock::new(HostState {
+                host_chat_window: Default::default(),
                 friend_requests: Default::default(),
                 pending_handover: None,
                 transferring: false,
@@ -1409,6 +1427,7 @@ mod tests {
             auth,
             rate_limiter: Arc::new(IpRateLimiter::new()),
             state: RwLock::new(HostState {
+                host_chat_window: Default::default(),
                 friend_requests: Default::default(),
                 pending_handover: None,
                 transferring: false,
@@ -1602,6 +1621,7 @@ mod tests {
             auth: Arc::new(RoomAuthenticator::passwordless()),
             rate_limiter: Arc::new(IpRateLimiter::new()),
             state: RwLock::new(HostState {
+                host_chat_window: Default::default(),
                 friend_requests: Default::default(),
                 pending_handover: None,
                 transferring: false,

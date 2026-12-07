@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "test": "node --test src/voice/webrtc.test.ts src/voice/audit_repro.test.ts src/session/audit_repro.test.ts src/voice/stage2_audit_repro.test.ts src/session/stage2_audit_repro.test.ts src/voice/syntheticAudio.test.ts scripts/stress-summary.test.mjs src/i18n/dictionaries.test.ts src/session/friends.test.ts src/session/channelSound.test.ts",
+    "test": "node --test src/voice/webrtc.test.ts src/voice/audit_repro.test.ts src/session/audit_repro.test.ts src/voice/stage2_audit_repro.test.ts src/session/stage2_audit_repro.test.ts src/voice/syntheticAudio.test.ts scripts/stress-summary.test.mjs src/i18n/dictionaries.test.ts src/session/friends.test.ts src/session/channelSound.test.ts src/session/roomChat.test.ts",
     "preview": "vite preview",
     "tauri": "tauri"
   },

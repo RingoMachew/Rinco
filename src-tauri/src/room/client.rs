@@ -33,6 +33,7 @@ pub struct PeerRuntime {
     pub(super) committed: watch::Sender<String>,
     local_peer_id: StdMutex<String>,
     pub state: RwLock<RoomStateSnapshot>,
+    pub(super) chat_reply: StdMutex<Option<super::chat::PendingChat>>,
     outbound: StdMutex<Outbound>,
     retry: Notify,
     shutdown_tx: watch::Sender<bool>,
@@ -329,6 +330,7 @@ pub async fn join_room_with_store<R: tauri::Runtime>(
         committed: watch::channel(String::new()).0,
         local_peer_id: StdMutex::new(hs.assigned_peer_id),
         state: RwLock::new(initial_snap.clone()),
+        chat_reply: Default::default(),
         outbound: StdMutex::new(Outbound {
             tx: Some(out_tx),
             nickname,
@@ -584,6 +586,14 @@ async fn handle_peer_incoming<R: tauri::Runtime>(
             snap.host_instance_id = host_instance_id;
             emit_state(app, &snap);
         }
+        "chat_msg" => {
+            if let Ok(event) = serde_json::from_value::<super::ChatMessageEvent>(env.payload) {
+                if event.host_instance_id == runtime.state.read().await.host_instance_id {
+                    super::emit_chat_message(app, &event);
+                }
+            }
+        }
+        "chat_result" => runtime.finish_chat(&env.payload),
         "friend_req" | "friend_resp" => {
             let _ = runtime.receive_friend(app, &env).await;
         }

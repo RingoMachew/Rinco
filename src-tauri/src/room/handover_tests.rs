@@ -334,7 +334,14 @@ async fn handover_frames_require_a_completed_handshake() {
     let tls = tokio_rustls::TlsConnector::from(
         crate::security::build_tls_client_config(&old.fingerprint).unwrap(),
     );
-    for kind in ["handover_req", "handover_ready", "member_report"] {
+    let observer_app = mock_app();
+    let (observer, _) = join_room_runtime(observer_app.handle().clone(), old.invite_code.clone(), "Observer".into(), None).await.unwrap();
+    let (chat_tx, mut chat_rx) = mpsc::unbounded_channel();
+    for handle in [app.handle(), observer_app.handle()] {
+        let tx = chat_tx.clone();
+        handle.listen("room://chat", move |_| { let _ = tx.send(()); });
+    }
+    for kind in ["handover_req", "handover_ready", "member_report", "chat_msg"] {
         let tcp = tokio::net::TcpStream::connect(&old.listen_addr)
             .await
             .unwrap();
@@ -346,7 +353,7 @@ async fn handover_frames_require_a_completed_handshake() {
             .await
             .unwrap();
         ws.send(Message::Text(
-            serde_json::to_string(&SignalEnvelope::new(kind, json!({})))
+            serde_json::to_string(&SignalEnvelope::new(kind, json!({"text":"hello"})))
                 .unwrap()
                 .into(),
         ))
@@ -357,5 +364,49 @@ async fn handover_frames_require_a_completed_handshake() {
         assert_eq!(reply.msg_type, "auth_err");
         assert_eq!(reply.payload["code"], "auth_required");
     }
+    assert!(tokio::time::timeout(Duration::from_millis(150), chat_rx.recv()).await.is_err());
+    observer.shutdown().await;
     old.shutdown().await;
+}
+
+#[tokio::test]
+async fn authenticated_chat_reaches_host_sender_and_other_member() {
+    let apps = [mock_app(), mock_app(), mock_app()];
+    let mut inboxes = Vec::new();
+    for app in &apps {
+        let (tx, rx) = mpsc::unbounded_channel();
+        app.listen("room://chat", move |e| {
+            tx.send(serde_json::from_str::<super::super::ChatMessageEvent>(e.payload()).unwrap()).unwrap();
+        });
+        inboxes.push(rx);
+    }
+    let host = host(apps[0].handle()).await;
+    let join = |i: usize, name: &str| join_room_runtime(apps[i].handle().clone(), host.invite_code.clone(), name.into(), None);
+    let (alice, _) = join(1, "Alice").await.unwrap();
+    let (bob, _) = join(2, "Bob").await.unwrap();
+    alice.send_envelope(SignalEnvelope::new("chat_msg", json!({"text":" hi ", "from_peer_id":"wrong",
+        "from_nickname":"wrong","from_device_fp":"wrong","id":"wrong","ts":"wrong","host_instance_id":"wrong"}))).unwrap();
+    let fp = host.snapshot().await.peers.into_iter().find(|p| p.peer_id == alice.local_peer_id()).unwrap().device_fp;
+    for sender in ["Alice", "A"] {
+        if sender == "A" { host.chat(Some(apps[0].handle()), &host.local_peer_id, "hi").await.unwrap(); }
+        let mut ids = Vec::new();
+        for inbox in &mut inboxes {
+            let event = tokio::time::timeout(Duration::from_secs(3), inbox.recv()).await.unwrap().unwrap();
+            assert_eq!(event.text, "hi");
+            assert_eq!(event.from_nickname, sender);
+            assert_eq!(event.host_instance_id, host.host_instance_id);
+            assert_eq!(event.from_peer_id, if sender == "Alice" {alice.local_peer_id()} else {host.local_peer_id.clone()});
+            assert_eq!(event.from_device_fp, if sender == "Alice" {fp.clone()} else {Some(host.device_fp.clone())});
+            assert!(uuid::Uuid::parse_str(&event.id).is_ok());
+            assert!(chrono::DateTime::parse_from_rfc3339(&event.ts).is_ok());
+            ids.push(event.id);
+        }
+        assert!(ids.windows(2).all(|pair| pair[0] == pair[1]));
+    }
+    for _ in 0..4 { alice.send_chat("hello".into()).await.unwrap(); }
+    assert_eq!(alice.send_chat("sixth".into()).await.unwrap_err(), "chat_rate_limited");
+    bob.send_chat("hello".into()).await.unwrap();
+    alice.shutdown().await;
+    bob.shutdown().await;
+    host.shutdown().await;
 }

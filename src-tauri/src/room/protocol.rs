@@ -7,7 +7,7 @@ use tauri::{AppHandle, Emitter};
 use uuid::Uuid;
 
 pub const PROTOCOL_VERSION: u8 = 1;
-pub const CAPABILITIES: [&str; 3] = ["voice_mesh_v1", "host_handover_v1", "friends_v1"];
+pub const CAPABILITIES: [&str; 4] = ["voice_mesh_v1", "host_handover_v1", "friends_v1", "room_chat_v1"];
 pub const MAX_ROOM_MEMBERS: usize = 10;
 
 pub const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
@@ -210,4 +210,20 @@ pub struct FriendEvent {
 pub fn emit_friend_event<R: tauri::Runtime>(app: &AppHandle<R>, event: &FriendEvent) -> Result<(), String> {
     let name = if event.accepted.is_some() { "room://friend-response" } else { "room://friend-request" };
     app.emit(name, event).map_err(|err| err.to_string())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChatMessageEvent {
+    pub id: String,
+    pub ts: String,
+    pub host_instance_id: String,
+    pub from_peer_id: String,
+    pub from_nickname: String,
+    #[serde(default)]
+    pub from_device_fp: Option<String>,
+    pub text: String,
+}
+
+pub fn emit_chat_message<R: tauri::Runtime>(app: &AppHandle<R>, event: &ChatMessageEvent) {
+    let _ = app.emit("room://chat", event);
 }

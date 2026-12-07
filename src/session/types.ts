@@ -227,3 +227,13 @@ export interface MemberReportEvent {
   note: string;
   metrics: MemberReportMetrics;
 }
+
+export interface ChatMessageEvent {
+  id: string;
+  ts: string;
+  host_instance_id: string;
+  from_peer_id: string;
+  from_nickname: string;
+  from_device_fp?: string | null;
+  text: string;
+}

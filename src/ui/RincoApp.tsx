@@ -8,6 +8,7 @@ import { toFriendlyError } from "../session/errorTranslator";
 import { useSession } from "../session/useSession";
 import { useStressConfig } from "../session/useStressConfig";
 import { invoke } from "@tauri-apps/api/core";
+import { useRoomChat } from "../session/useRoomChat";
 import { useFriends } from "../session/useFriends";
 import { FriendsView } from "./friends/FriendsView";
 import { useSettings } from "../settings/useSettings";
@@ -466,6 +467,8 @@ export function RincoApp() {
     roomState.active &&
     roomState.mode === "ephemeral";
 
+  const chat = useRoomChat(roomState, isViewingActiveChannel || isViewingActiveQuickRoom);
+
   const globalBanner = (() => {
     if (roomState.active && roomState.signaling_reconnecting) {
       return { tone: "warn" as const, text: t("signalingReconnectNotice") };
@@ -645,7 +648,7 @@ export function RincoApp() {
               onRestartIce={retryConnections}
             />
           ) : isViewingActiveQuickRoom || isViewingActiveChannel ? (
-            <VoiceRoomView
+            <VoiceRoomView chat={chat}
               friends={friends} friendBypass={friendBypass}
               latestReport={reports[0]?.id === dismissedReport ? undefined : reports[0]}
               reportUnavailable={reportUnavailable} onSendReport={sendMemberReport}

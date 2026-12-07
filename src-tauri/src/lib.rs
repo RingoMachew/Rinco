@@ -324,6 +324,11 @@ async fn cmd_update_voice_state(
 }
 
 #[tauri::command]
+async fn cmd_send_chat_message(app: AppHandle, state: State<'_, AppState>, text: String) -> Result<(), String> {
+    state.room.send_chat_message(&app, text).await
+}
+
+#[tauri::command]
 async fn cmd_send_member_report(state: State<'_, AppState>, note: String, metrics: room::MemberReportMetrics) -> Result<(), String> {
     state.room.send_member_report(note, metrics).await
 }
@@ -431,6 +436,7 @@ pub fn run() {
             cmd_sync_tray_state,
             cmd_load_recent_rooms,
             cmd_remove_recent_room,
+            cmd_send_chat_message,
             cmd_send_member_report,
             cmd_parse_invite,
             cmd_start_host,

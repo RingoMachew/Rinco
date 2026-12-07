@@ -85,3 +85,26 @@ export async function mountApp(t, ipc = () => [], renderScreens, stressConfig = 
   const submit = () => act(async () => findProps(dialog, p => p.onSubmit).onSubmit({ preventDefault() {} }));
   return { calls, props, tracks, connections, idle, room, submit, field: pred => findProps(dialog, pred) };
 }
+
+export async function mountScreens(t, names, ipc) {
+  // Inspect real React screen/row components while mocking only the native boundaries.
+  const screens = new Map();
+  function inspect(node) {
+    if (Array.isArray(node)) return node.flatMap(inspect);
+    if (!isValidElement(node)) return [];
+    if (names.includes(node.type.name)) {
+      return [createElement(Screen, {key: node.type.name + (node.key ?? ""), node})];
+    }
+    return Children.toArray(node.props.children).flatMap(inspect);
+  }
+  function Screen({node}) {
+    const content = node.type(node.props);
+    screens.set(node.type.name, createElement("div", null, content));
+    return inspect(content);
+  }
+  const app = await mountApp(t, ipc, inspect);
+  const find = (screen, predicate) => findProps(screens.get(screen), predicate);
+  const button = (screen, label) => find(screen, p => p.onClick && Children.toArray(p.children)
+    .some(c => c === label || (isValidElement(c) && c.props.children === label)));
+  return {...app, find, button};
+}

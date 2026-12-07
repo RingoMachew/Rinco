@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { act, Children, createElement, isValidElement } from "react";
-import { event, findProps, mountApp } from "./appTestHarness.mjs";
+import { act } from "react";
+import { event, mountScreens } from "./appTestHarness.mjs";
 
 const device = "b".repeat(64);
 const record = { device_fp: device, nickname: "Bravo", note: "", preferred_volume: 1,
@@ -11,27 +11,7 @@ const change = (control, value) => act(async () => control.onChange({target: {va
 const submit = control => act(async () => control.onSubmit({preventDefault() {}}));
 
 async function setup(t, ipc) {
-  // Inspect real React screen/row components while mocking only the native boundaries.
-  const screens = new Map();
-  const names = ["Sidebar", "FriendsView", "FriendRow", "VoiceRoomView", "FriendRequests", "FriendBypassToggle", "SettingsModal"];
-  function inspect(node) {
-    if (Array.isArray(node)) return node.flatMap(inspect);
-    if (!isValidElement(node)) return [];
-    if (names.includes(node.type.name)) {
-      return [createElement(Screen, {key: node.type.name + (node.key ?? ""), node})];
-    }
-    return Children.toArray(node.props.children).flatMap(inspect);
-  }
-  function Screen({node}) {
-    const content = node.type(node.props);
-    screens.set(node.type.name, createElement("div", null, content));
-    return inspect(content);
-  }
-  const app = await mountApp(t, ipc, inspect);
-  const find = (screen, predicate) => findProps(screens.get(screen), predicate);
-  const button = (screen, label) => find(screen, p => p.onClick && Children.toArray(p.children)
-    .some(c => c === label || (isValidElement(c) && c.props.children === label)));
-  return {...app, find, button};
+  return mountScreens(t, ["Sidebar", "FriendsView", "FriendRow", "VoiceRoomView", "FriendRequests", "FriendBypassToggle", "SettingsModal"], ipc);
 }
 
 test("friend directory copies the current card, adds by card, saves note and volume, and confirms removal", async t => {
