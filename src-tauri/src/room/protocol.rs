@@ -68,6 +68,8 @@ pub struct MeshIsolationWarning {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RoomStateSnapshot {
+    #[serde(default)]
+    pub channel_name: Option<String>,
     pub active: bool,
     #[serde(default)]
     pub signaling_reconnecting: bool,

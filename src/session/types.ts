@@ -91,6 +91,7 @@ export interface MeshIsolationWarning {
 }
 
 export interface RoomStateSnapshot {
+  channel_name?: string | null;
   active: boolean;
   signaling_reconnecting?: boolean;
   role: "idle" | "host" | "peer" | string;

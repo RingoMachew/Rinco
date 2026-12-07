@@ -178,8 +178,9 @@ export function RincoApp() {
       finally { bypassInFlight.current = false; setSavingBypass(false); }
     },
   };
-  const soundsAudible = loaded && !outputDeviceLost &&
-    soundEffectsAudible(settings.sound_effects_enabled, deafened, Boolean(stress?.syntheticAudio));
+  const soundsAudible = loaded && settings.output_volume > 0 && (roomState.active
+    ? !outputDeviceLost && soundEffectsAudible(settings.sound_effects_enabled, deafened, Boolean(stress?.syntheticAudio))
+    : settings.sound_effects_enabled);
   const previewSound = useSoundEffects(roomState, soundsAudible, settings.custom_join_sound_name,
     settings.output_device_id, settings.output_volume);
   const retryConnections = async () => {
@@ -202,6 +203,7 @@ export function RincoApp() {
   const [activeView, setActiveView] = useState<ActiveNavView>({
     kind: "quick-call",
   });
+  const [leaveHost, setLeaveHost] = useState<string | null>(null);
   const [transferOpen, setTransferOpen] = useState(false);
   const autoJoinStarted = useRef(false);
   useEffect(() => {
@@ -216,6 +218,7 @@ export function RincoApp() {
   }, [loaded, stress, joinRoom, stressPassword, deafenNextJoin]);
   useEffect(() => {
     setTransferOpen(false);
+    setLeaveHost(null);
   }, [roomState.host_instance_id]);
   useEffect(() => {
     if (handoverState.leftAfterTransfer) setActiveView({ kind: "quick-call" });
@@ -227,6 +230,22 @@ export function RincoApp() {
   const [localChannels, setLocalChannels] = useState<LocalChannelItem[]>(() =>
     loadLocalChannels(),
   );
+  const savedChannels = useRef(localChannels);
+  useEffect(() => {
+    if (savedChannels.current !== localChannels) saveLocalChannels(localChannels);
+    savedChannels.current = localChannels;
+  }, [localChannels]);
+  useEffect(() => {
+    const name = roomState.channel_name?.trim();
+    if (!roomState.active || roomState.mode !== "persistent" || !name) return;
+    const channelId = roomState.channel_id;
+    setLocalChannels(previous => {
+      const existing = previous.find(c => c.channelId === channelId);
+      if (existing?.name === name) return previous;
+      if (existing) return previous.map(c => c.channelId === channelId ? { ...c, name } : c);
+      return [...previous, { channelId, name, lastHostIp: "", lastPort: 0 }];
+    });
+  }, [roomState.active, roomState.mode, roomState.channel_id, roomState.channel_name]);
   const latestChannels = useRef(localChannels);
   latestChannels.current = localChannels;
   const [isOnline, setIsOnline] = useState(() =>
@@ -317,7 +336,7 @@ export function RincoApp() {
       settings.cert_mode,
       "ephemeral",
       settings.max_room_members,
-      settings.nickname || undefined,
+      settings.nickname || stress?.nickname || undefined,
       password || undefined,
       settings.strict_subnet_only,
     );
@@ -327,7 +346,7 @@ export function RincoApp() {
   const handleJoinQuickRoom = async (inviteCode: string, password: string) => {
     const snap = await joinRoom(
       inviteCode,
-      settings.nickname || undefined,
+      settings.nickname || stress?.nickname || undefined,
       password || undefined,
     );
     if (snap.mode === "persistent") {
@@ -354,27 +373,24 @@ export function RincoApp() {
         settings.cert_mode,
         "persistent",
         settings.max_room_members,
-        settings.nickname || undefined,
+        settings.nickname || stress?.nickname || undefined,
         password || undefined,
         settings.strict_subnet_only,
+        undefined,
+        name,
       );
       const item: LocalChannelItem = {
         channelId: snap.channel_id,
-        name,
+        name: snap.channel_name || name,
         listenPort: port,
         lastHostIp: selectedIp,
         lastPort: parsePortFromListenAddr(snap.listen_addr),
         inviteCode: snap.invite_code ?? undefined,
       };
-      const updated = [
-        item,
-        ...localChannels.filter((c) => c.channelId !== item.channelId),
-      ];
-      setLocalChannels(updated);
-      saveLocalChannels(updated);
+      setLocalChannels(previous => [item, ...previous.filter(c => c.channelId !== item.channelId)]);
       setActiveView({ kind: "channel", channelId: item.channelId });
     } else {
-      const id = `ch_${Math.random().toString(16).slice(2, 8)}`;
+      const id = `ch_${crypto.randomUUID().replace(/-/g, "").slice(-16)}`;
       const item: LocalChannelItem = {
         channelId: id,
         name,
@@ -382,9 +398,7 @@ export function RincoApp() {
         lastHostIp: selectedIp || "",
         lastPort: 0,
       };
-      const updated = [item, ...localChannels];
-      setLocalChannels(updated);
-      saveLocalChannels(updated);
+      setLocalChannels(previous => [item, ...previous]);
       setActiveView({ kind: "channel", channelId: id });
     }
   };
@@ -403,23 +417,17 @@ export function RincoApp() {
       settings.cert_mode,
       "persistent",
       settings.max_room_members,
-      settings.nickname || undefined,
+      settings.nickname || stress?.nickname || undefined,
       password || undefined,
       settings.strict_subnet_only,
+      /^ch_[0-9a-f]{16}$/i.test(channel.channelId) ? channel.channelId : undefined,
+      channel.name,
     );
-    const updated = localChannels.map((c) =>
-      c.channelId === channel.channelId
-        ? {
-            ...c,
-            channelId: snap.channel_id,
-            lastHostIp: selectedIp,
-            lastPort: parsePortFromListenAddr(snap.listen_addr),
-            inviteCode: snap.invite_code ?? c.inviteCode,
-          }
-        : c,
-    );
-    setLocalChannels(updated);
-    saveLocalChannels(updated);
+    setLocalChannels(previous => [{
+      ...channel, channelId: snap.channel_id, name: snap.channel_name || channel.name,
+      lastHostIp: selectedIp, lastPort: parsePortFromListenAddr(snap.listen_addr),
+      inviteCode: snap.invite_code ?? channel.inviteCode,
+    }, ...previous.filter(c => c.channelId !== channel.channelId && c.channelId !== snap.channel_id)]);
     setActiveView({ kind: "channel", channelId: snap.channel_id });
   };
 
@@ -432,7 +440,7 @@ export function RincoApp() {
     }
     await joinRoom(
       channel.inviteCode,
-      settings.nickname || undefined,
+      settings.nickname || stress?.nickname || undefined,
       password || undefined,
     );
   };
@@ -645,7 +653,7 @@ export function RincoApp() {
               onViewReports={() => { setOpenReports(true); setActiveView({ kind: "diagnostics" }); }}
               onTransferHost={() => { dismissHandover(); setTransferOpen(true); }}
               transferPending={!!handoverState.pendingTarget}
-              channelDisplayName={selectedChannel?.name}
+              channelDisplayName={roomState.channel_name || selectedChannel?.name}
               roomState={roomState}
               stats={stats}
               adapters={adapters}
@@ -687,7 +695,10 @@ export function RincoApp() {
                 await updateSettings({ output_device_id: id });
                 await changeOutputDevice(id);
               }}
-              onLeaveRoom={async () => { await stopRoom(); }}
+              onLeaveRoom={async () => {
+                if (roomState.role === "host" && roomState.peers.length > 1) setLeaveHost(roomState.host_instance_id);
+                else await stopRoom();
+              }}
               onOpenDiagnostics={() => { setOpenReports(false); setActiveView({ kind: "diagnostics" }); }}
             />
           ) : activeView.kind === "channel" && selectedChannel ? (
@@ -729,6 +740,23 @@ export function RincoApp() {
         </div>
       </main>
 
+      {leaveHost === roomState.host_instance_id && roomState.active && roomState.role === "host" && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/55 p-4">
+          <dialog open role="alertdialog" aria-labelledby="leave-room-title" aria-describedby="leave-room-prompt"
+            className="relative m-auto max-w-md space-y-4 rounded-xl border border-border-subtle bg-elevated p-5 text-sm text-fg"
+            onKeyDown={e => { if (e.key === "Escape") setLeaveHost(null); }}>
+            <h2 id="leave-room-title" className="font-semibold">{t("leaveRoom")}</h2>
+            <p id="leave-room-prompt">{t("hostLeavePrompt")}</p>
+            <div className="flex flex-wrap justify-end gap-3">
+              <button autoFocus onClick={() => setLeaveHost(null)}>{t("cancel")}</button>
+              <button className="text-danger-text" onClick={() => { setLeaveHost(null); void stopRoom(); }}>{t("leaveAnyway")}</button>
+              <button className="rounded-lg bg-accent px-3 py-2 text-accent-on" onClick={() => {
+                setLeaveHost(null); dismissHandover(); setTransferOpen(true);
+              }}>{t("transferHost")}</button>
+            </div>
+          </dialog>
+        </div>
+      )}
       {(transferOpen || handoverState.incomingRequest || handoverState.migration) && (
         <HandoverModal
           key={handoverState.incomingRequest?.handover_id ?? handoverState.migration?.handover_id ?? "request"}

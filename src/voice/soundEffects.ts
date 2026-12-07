@@ -45,7 +45,12 @@ export function useSoundEffects(room: RoomStateSnapshot, audible: boolean, name:
   }, []);
 
   // Cancel pending decodes as well as active sounds on deafen, leave, or output change.
-  useEffect(() => stop, [audible, room.active, room.host_instance_id, outputDevice, stop]);
+  const previous = useRef({ active: room.active, outputDevice });
+  useEffect(() => {
+    if (!audible || (previous.current.active && !room.active) || previous.current.outputDevice !== outputDevice) stop();
+    previous.current = { active: room.active, outputDevice };
+  }, [audible, room.active, outputDevice, stop]);
+  useEffect(() => stop, [stop]);
   const play = useCallback(async (cue: Cue) => {
     if (!audible || !volume || typeof AudioContext === "undefined") return;
     const ctx = new AudioContext();
@@ -55,8 +60,11 @@ export function useSoundEffects(room: RoomStateSnapshot, audible: boolean, name:
     };
     try {
       if (outputDevice && "setSinkId" in ctx) {
-        await (ctx as AudioContext & { setSinkId(id: string): Promise<void> }).setSinkId(outputDevice);
+        try {
+          await (ctx as AudioContext & { setSinkId(id: string): Promise<void> }).setSinkId(outputDevice);
+        } catch { /* A new context already uses the default output. */ }
       }
+      if (!playing.current.has(ctx)) return;
       await ctx.resume();
       let buffer: AudioBuffer | undefined;
       if (name && cue !== "peer_leave") {
@@ -82,7 +90,7 @@ export function useSoundEffects(room: RoomStateSnapshot, audible: boolean, name:
         source.frequency.setValueAtTime(first, now);
         source.frequency.exponentialRampToValueAtTime(last, now + 0.14);
         gain.gain.setValueAtTime(0, now);
-        gain.gain.linearRampToValueAtTime(0.08 * volume, now + 0.015);
+        gain.gain.linearRampToValueAtTime(0.28 * volume, now + 0.015);
         gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
         source.connect(gain);
         source.onended = finish;

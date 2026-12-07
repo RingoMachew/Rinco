@@ -79,7 +79,7 @@ async fn shutdown_closes_the_inflight_reconnect_socket() {
         let dir = Fixture::new();
         let app = tauri::test::mock_app();
         let (host, _) = start_host_runtime(app.handle().clone(), Arc::new(JsonFileStorage::new(&dir.0).unwrap()), "127.0.0.1".into(),
-            0, CertMode::Ephemeral, ChannelMode::Ephemeral, 3, "Host".into(), None, true, None)
+            0, CertMode::Ephemeral, ChannelMode::Ephemeral, 3, "Host".into(), None, true, Default::default())
             .await.unwrap();
         let (peer, _) = join_room_runtime(app.handle().clone(), host.invite_code.clone(),
             "Alice".into(), None).await.unwrap();

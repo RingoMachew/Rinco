@@ -49,14 +49,14 @@ export function DormantChannelView({
   return (
     <div className="h-full flex flex-col min-h-0">
       <header className="h-14 shrink-0 px-6 border-b border-border-subtle bg-base flex items-center justify-between">
-        <div className="flex items-center gap-2.5">
+        <div className="flex min-w-0 items-center gap-2.5">
           <IconHash size={16} className="text-fg-muted" />
-          <h1 className="text-[15px] font-semibold text-fg">{channel.name}</h1>
+          <h1 className="min-w-0 truncate text-[15px] font-semibold text-fg">{channel.name}</h1>
           <span className="px-2 py-0.5 rounded-full bg-elevated border border-border-subtle text-[11px] text-fg-muted">
             {t("dormant")}
           </span>
         </div>
-        <div className="flex items-center gap-3 text-xs">
+        <div className="flex min-w-0 items-center gap-3 text-xs">
           {confirmDelete && <button disabled={deleting} onClick={() => setConfirmDelete(false)}>{t("cancel")}</button>}
           <button disabled={busy || deleting} className="rounded border border-danger-border px-2 py-1 text-danger-text"
             onClick={async () => {
@@ -65,12 +65,12 @@ export function DormantChannelView({
               try { await onDelete(channel.channelId); }
               finally { setDeleting(false); setConfirmDelete(false); }
             }}>{confirmDelete ? t("confirmDelete") : t("deleteChannel")}</button>
-          <span className="font-mono text-fg-muted">{channel.channelId}</span>
+          <span className="min-w-0 truncate font-mono text-fg-muted" title={channel.channelId}>{channel.channelId}</span>
         </div>
       </header>
 
-      <div className="flex-1 flex items-center justify-center p-6">
-        <div className="w-full max-w-md rounded-xl bg-surface border border-border-subtle p-6 text-center space-y-5">
+      <div className="flex-1 min-h-0 overflow-y-auto flex flex-col p-6">
+        <div className="m-auto w-full max-w-md rounded-xl bg-surface border border-border-subtle p-6 text-center space-y-5">
           <div className="w-12 h-12 mx-auto rounded-full bg-elevated border border-border-subtle flex items-center justify-center text-accent-ring">
             <IconRadio size={22} />
           </div>

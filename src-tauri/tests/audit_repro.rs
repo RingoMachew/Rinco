@@ -10,6 +10,7 @@ use rinco_lib::{network, security, storage};
 #[tokio::test]
 async fn shutdown_releases_tasks_mutex_before_waiting_on_state() {
     let host = HostRuntime {
+        channel_name: None,
         report_secret: None, device_fp: "00".repeat(32),
         storage: Arc::new(crate::storage::JsonFileStorage::new(::std::path::Path::new(".")).unwrap()),
         activated: watch::channel(true).0,
@@ -139,6 +140,7 @@ async fn room_manager_releases_session_mutex_before_pending_host_read() {
         include!("../src/room/mod.rs");
         pub async fn run() -> bool {
             let host = Arc::new(HostRuntime {
+                channel_name: None,
                 report_secret: None,
                 device_fp: "00".repeat(32),
                 storage: Arc::new(crate::storage::JsonFileStorage::new(::std::path::Path::new(".")).unwrap()),

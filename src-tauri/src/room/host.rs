@@ -47,6 +47,7 @@ pub struct HostState {
 }
 
 pub struct HostRuntime {
+    pub channel_name: Option<String>,
     pub storage: Arc<JsonFileStorage>,
     pub device_fp: String,
     pub report_secret: Option<super::report::ReportSecret>,
@@ -297,6 +298,7 @@ impl HostRuntime {
         let mesh_warnings = Self::compute_mesh_warnings(&st, &peers);
 
         RoomStateSnapshot {
+            channel_name: self.channel_name.clone(),
             active: true,
             signaling_reconnecting: false,
             role: "host".to_string(),
@@ -326,6 +328,7 @@ impl HostRuntime {
             "room_state",
             json!({
                 "channel_id": snap.channel_id,
+                "channel_name": snap.channel_name,
                 "host_instance_id": snap.host_instance_id,
                 "mode": snap.mode,
                 "generation": snap.generation,
@@ -389,6 +392,13 @@ impl HostRuntime {
     }
 }
 
+#[derive(Default)]
+pub struct HostChannel {
+    pub id: Option<String>,
+    pub name: Option<String>,
+    pub promoting: bool,
+}
+
 pub async fn start_host_runtime<R: tauri::Runtime>(
     app: AppHandle<R>,
     storage: Arc<JsonFileStorage>,
@@ -400,14 +410,14 @@ pub async fn start_host_runtime<R: tauri::Runtime>(
     nickname: String,
     password: Option<String>,
     strict_subnet_only: bool,
-    channel_id_override: Option<String>,
+    channel: HostChannel,
 ) -> Result<(Arc<HostRuntime>, RoomStateSnapshot), String> {
-    let promoting = channel_id_override.is_some();
+    let promoting = channel.promoting;
     if promoting && !bind_ip.parse::<Ipv4Addr>().is_ok_and(|ip| !ip.is_unspecified() && !ip.is_multicast() && !ip.is_broadcast()) {
         return Err("Select a local IPv4 adapter for the new host".into());
     }
-    let channel_id = match channel_id_override {
-        Some(id) if id.len() == 19 && id.starts_with("ch_") && id.as_bytes()[3..].iter().all(u8::is_ascii_hexdigit) => id,
+    let channel_id = match channel.id {
+        Some(id) if id.len() == 19 && id.starts_with("ch_") && id.as_bytes()[3..].iter().all(u8::is_ascii_hexdigit) => id.to_ascii_lowercase(),
         Some(_) => return Err("Invalid channel ID".into()),
         None => format!("ch_{}", hex::encode(&Uuid::new_v4().as_bytes()[..8])),
     };
@@ -482,6 +492,7 @@ pub async fn start_host_runtime<R: tauri::Runtime>(
     let (shutdown_tx, _) = watch::channel(false);
 
     let runtime = Arc::new(HostRuntime {
+        channel_name: channel.name.map(|s| crate::storage::friends::clean_label(&s, 32)).filter(|s| !s.is_empty()),
         device_fp,
         report_secret,
         storage,
@@ -1194,6 +1205,7 @@ mod tests {
     fn make_test_host() -> Arc<HostRuntime> {
         let (shutdown_tx, _) = watch::channel(false);
         Arc::new(HostRuntime {
+            channel_name: None,
             storage: Arc::new(JsonFileStorage::new(Path::new(".")).unwrap()),
             device_fp: "00".repeat(32),
             report_secret: None,
@@ -1381,6 +1393,7 @@ mod tests {
                 .unwrap(),
         );
         Arc::new(HostRuntime {
+            channel_name: None,
             storage: Arc::new(JsonFileStorage::new(Path::new(".")).unwrap()),
             device_fp: "00".repeat(32),
             report_secret: None,
@@ -1573,6 +1586,7 @@ mod tests {
     async fn make_subnet_test_host(allowed_subnet: Option<(Ipv4Addr, u8)>) -> Arc<HostRuntime> {
         let (shutdown_tx, _) = watch::channel(false);
         Arc::new(HostRuntime {
+            channel_name: None,
             storage: Arc::new(JsonFileStorage::new(Path::new(".")).unwrap()),
             device_fp: "00".repeat(32),
             report_secret: None,

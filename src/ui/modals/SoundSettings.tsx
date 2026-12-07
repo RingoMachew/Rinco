@@ -1,5 +1,5 @@
 import { useI18n, type TranslationKey } from "../../i18n";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { AppSettings } from "../../session/types";
 
@@ -17,11 +17,14 @@ interface Props {
 
 export function SoundSettings({ settings, canPreview, preview, setEnabled, onName }: Props) {
   const { t } = useI18n();
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [uploaded, setUploaded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<TranslationKey | null>(null);
   async function run(action: () => Promise<void>, failure: TranslationKey) {
     setBusy(true);
     setError(null);
+    setUploaded(false);
     try { await action(); }
     catch (err) { setError(err instanceof SoundError ? err.key : failure); }
     finally { setBusy(false); }
@@ -32,8 +35,8 @@ export function SoundSettings({ settings, canPreview, preview, setEnabled, onNam
       <input type="checkbox" checked={settings.sound_effects_enabled} onChange={e => setEnabled(e.target.checked)} />
       {t("soundEffects")}
     </label>
-    <label className="inline-flex cursor-pointer rounded border border-border-subtle px-3 py-1.5 text-xs focus-within:ring-2">{t("uploadCustomJoinSound")}
-      <input type="file" accept="audio/*" disabled={busy} className="sr-only" onChange={e => {
+    <button type="button" className={button} disabled={busy} onClick={() => fileInput.current?.click()}>{t("uploadCustomJoinSound")}</button>
+    <input ref={fileInput} type="file" accept=".wav,.mp3,audio/wav,audio/mpeg" disabled={busy} className="hidden" onChange={e => {
         const file = e.target.files?.[0];
         e.target.value = "";
         if (!file) return;
@@ -50,9 +53,10 @@ export function SoundSettings({ settings, canPreview, preview, setEnabled, onNam
             reader.readAsDataURL(file);
           });
           onName(await invoke<string>("cmd_save_custom_sound", { name: file.name, audioBase64 }));
+          setUploaded(true);
         }, "soundSaveFailed");
       }} />
-    </label>
+    {uploaded && <p role="status">{t("soundUploaded")}</p>}
     <p className="text-xs text-fg-muted">{settings.custom_join_sound_name ?? t("builtInJoinSound")} {t("pcmWavOrMp3UpTo")}</p>
     <div className="flex gap-2">
       <button type="button" className={button} disabled={busy || !canPreview} onClick={() => void run(preview, "couldNotPlayTheTestSound")}>{t("testSound")}</button>

@@ -41,7 +41,7 @@ export function component(path, name) {
 }
 
 // Render the application hooks, navigation and actual modal form. Stub only desktop/media APIs.
-export async function mountApp(t, ipc = () => [], renderScreens) {
+export async function mountApp(t, ipc = () => [], renderScreens, stressConfig = null) {
   const App = component("src/ui/RincoApp.tsx", "RincoApp");
   const Modal = component("src/ui/modals/HandoverModal.tsx", "HandoverModal");
   const calls = [], tracks = [], connections = [];
@@ -56,7 +56,7 @@ export async function mountApp(t, ipc = () => [], renderScreens) {
   }, (cmd, args) => {
     calls.push({ cmd, args });
     if (cmd === "cmd_request_handover") return "transfer";
-    if (cmd === "cmd_get_stress_config") return null;
+    if (cmd === "cmd_get_stress_config") return stressConfig;
     return ipc(cmd, args);
   });
   globalThis.document = Object.assign(new EventTarget(), { documentElement: { setAttribute() {} }, createElement: () => ({ pause() {}, remove() {} }) });

@@ -37,7 +37,7 @@ async fn host(app: &AppHandle<MockRuntime>) -> Arc<HostRuntime> {
         "A".into(),
         None,
         true,
-        None,
+        Default::default(),
     )
     .await
     .unwrap()
@@ -83,8 +83,13 @@ async fn transfer_three_members(stay: bool) {
     let mut c_events = events(c.handle());
     let mut promoted_reconnects = reconnect_events(b.handle());
     let mut observer_reconnects = reconnect_events(c.handle());
-    let old = host(a.handle()).await;
-    let original = manage_host(&old).await;
+    let original = RoomManager::new(super::super::test_store(a.handle()));
+    let channel_id = "ch_0123456789abcdef";
+    let snap = original.start_host(a.handle().clone(), "127.0.0.1".into(), 0, CertMode::Ephemeral,
+        ChannelMode::Persistent, 4, "A".into(), None, true, Some(channel_id.into()), Some(" TEST\n ".into())).await.unwrap();
+    assert_eq!(snap.channel_id, channel_id);
+    assert_eq!(snap.channel_name.as_deref(), Some("TEST"));
+    let ActiveSession::Host(old) = original.active_session().await else { panic!("host missing") };
     let (target, _) = join_room_runtime(
         b.handle().clone(),
         old.invite_code.clone(),
@@ -165,6 +170,12 @@ async fn transfer_three_members(stay: bool) {
     let ActiveSession::Host(promoted) = manager.active_session().await else {
         panic!("promotion missing")
     };
+    assert_eq!(promoted.snapshot().await.channel_name.as_deref(), Some("TEST"));
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while migrated.state.read().await.channel_name.as_deref() != Some("TEST") {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }).await.unwrap();
     let peers = promoted.snapshot().await.peers;
     assert_eq!(peers.len(), 2);
     assert!(peers.iter().any(|p| p.role == "host" && p.nickname == "B"));

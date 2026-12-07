@@ -1,4 +1,7 @@
 export const en = {
+  soundUploaded: "Custom join sound saved.",
+  hostLeavePrompt: "Other members are still in the room. Transfer host to keep their call open, or leave and close the room.",
+  leaveAnyway: "Leave Anyway",
   friends: "Friends",
   friendBadge: "Friend",
   myFriendCard: "My friend card",

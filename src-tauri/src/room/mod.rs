@@ -52,7 +52,7 @@ impl RoomManager {
         }
     }
 
-    pub async fn stop_session(&self, app: &AppHandle) -> Result<(), String> {
+    pub async fn stop_session<R: tauri::Runtime>(&self, app: &AppHandle<R>) -> Result<(), String> {
         let mut guard = self.session.lock().await;
         let previous = std::mem::replace(&mut *guard, ActiveSession::Idle);
         drop(guard);
@@ -72,6 +72,7 @@ impl RoomManager {
             app,
             &RoomStateSnapshot {
                 active: false,
+                channel_name: None,
                 signaling_reconnecting: false,
                 role: "idle".to_string(),
                 channel_id: String::new(),
@@ -92,9 +93,9 @@ impl RoomManager {
         Ok(())
     }
 
-    pub async fn start_host(
+    pub async fn start_host<R: tauri::Runtime>(
         &self,
-        app: AppHandle,
+        app: AppHandle<R>,
         bind_ip: String,
         port: u16,
         cert_mode: CertMode,
@@ -103,6 +104,8 @@ impl RoomManager {
         nickname: String,
         password: Option<String>,
         strict_subnet_only: bool,
+        channel_id: Option<String>,
+        channel_name: Option<String>,
     ) -> Result<RoomStateSnapshot, String> {
         self.stop_session(&app).await?;
         let (runtime, snap) = start_host_runtime(
@@ -116,7 +119,7 @@ impl RoomManager {
             nickname,
             password,
             strict_subnet_only,
-            None,
+            host::HostChannel { id: channel_id, name: channel_name, promoting: false },
         )
         .await?;
         *self.session.lock().await = ActiveSession::Host(runtime);

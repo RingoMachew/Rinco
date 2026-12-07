@@ -1,0 +1,105 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { act } from "react";
+import { event, mount, mountApp } from "./appTestHarness.mjs";
+import { useSoundEffects } from "../voice/soundEffects.ts";
+
+test("idle preview and join cue survive entry and sink rejection, and leave releases audio", async t => {
+  const contexts = [];
+  class SoundContext {
+    closed = false;
+    started = false;
+    constructor() { contexts.push(this); }
+    async close() { this.closed = true; }
+    async resume() {}
+    async setSinkId() { throw Error("device unavailable"); }
+    createOscillator() {
+      return { frequency: { setValueAtTime() {}, exponentialRampToValueAtTime() {} },
+        connect() {}, start: () => { this.started = true; }, stop() {} };
+    }
+    createGain() { return { connect() {}, gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {},
+      linearRampToValueAtTime: value => {this.peak = value;} } }; }
+  }
+  globalThis.AudioContext = SoundContext;
+  t.after(() => { delete globalThis.AudioContext; });
+  let room = {active: false, peers: [], host_instance_id: ""}, preview;
+  const render = mount(t, () => { preview = useSoundEffects(room, true, null, "missing-sink", 1); });
+  await render();
+  await act(async () => preview());
+  room = {...room, active: true, channel_id: "channel", local_peer_id: "me", host_instance_id: "host"};
+  await render();
+  assert.equal(contexts.length, 2);
+  assert.ok(contexts.every(c => c.started && !c.closed && c.peak === 0.28));
+  room = {...room, active: false};
+  await render();
+  assert.ok(contexts.every(c => c.closed));
+});
+
+test("starting a dormant channel preserves its ID and peers cache the broadcast name", async t => {
+  let room;
+  const app = await mountApp(t, (cmd, args) => {
+    if (cmd === "cmd_list_adapters") return [{ip: "127.0.0.1", is_up: true}];
+    if (cmd === "cmd_start_host") {
+      room = {...app.room, channel_id: args.channelId, channel_name: args.channelName};
+      return room;
+    }
+    if (cmd === "cmd_load_recent_rooms" && room) return [{...room, host:"127.0.0.1", port: 9000}];
+    return [];
+  });
+  const storage = new Map();
+  window.localStorage = {setItem: (k,v) => storage.set(k,v), getItem: k => storage.get(k)};
+  await act(async () => app.props(p => p.onCreate).onCreate("Team", "", false, 0));
+  const dormant = app.props(p => p.onStartAsHost);
+  assert.match(dormant.channel.channelId, /^ch_[0-9a-f]{16}$/);
+  await act(async () => dormant.onStartAsHost(dormant.channel, ""));
+  assert.equal(room.channel_id, dormant.channel.channelId);
+  assert.equal(room.channel_name, "Team");
+  assert.equal(app.props(p => p.activeView).channels.length, 1);
+  await event("room://state", {...room, role: "peer", channel_name: "TEST", generation: 2});
+  assert.equal(app.props(p => p.onLeaveRoom).channelDisplayName, "TEST");
+  assert.equal(app.props(p => p.activeView).channels[0].name, "TEST");
+  assert.equal(JSON.parse(storage.get("rinco.local_channels.v1"))[0].name, "TEST");
+});
+
+test("host leave offers cancel, transfer and direct departure only when other members are online", async t => {
+  const app = await mountApp(t);
+  const active = {...app.room, mode:"ephemeral"};
+  const leave = () => act(async () => app.props(p => p.onLeaveRoom).onLeaveRoom());
+  const dialog = () => app.props(p => p.role === "alertdialog");
+  const choose = label => act(async () => findPropsInDialog(label).onClick());
+  function findPropsInDialog(label) { return app.props(p => p.onClick && p.children === label); }
+  await event("room://state", active);
+  await leave();
+  assert.ok(dialog());
+  await choose("Cancel");
+  assert.ok(!dialog());
+  await leave();
+  await choose("Transfer Host");
+  assert.ok(app.props(p => p.onRequest));
+  await act(async () => app.props(p => p.onRequest).onCancel());
+  await leave();
+  assert.equal(app.calls.filter(c => c.cmd === "cmd_stop_room").length, 0);
+  await choose("Leave Anyway");
+  for (const [i, overrides] of [{peers: active.peers.slice(0,1)}, {role: "peer"}].entries()) {
+    await event("room://state", {...active, ...overrides, host_instance_id: "new" + i});
+    await leave();
+    assert.ok(!dialog());
+  }
+  assert.equal(app.calls.filter(c => c.cmd === "cmd_stop_room").length, 3);
+});
+
+test("manual Quick Call and dormant reconnect retain the stress nickname", async t => {
+  const channelId = "ch_0123456789abcdef";
+  const app = await mountApp(t, cmd => {
+    if (cmd === "cmd_join_room") return {...app.room, channel_id: channelId};
+    if (cmd === "cmd_load_recent_rooms") return [{channel_id: channelId, mode: "persistent",
+      invite_code: "invite", host: "127.0.0.1", port: 9000}];
+    return [];
+  }, undefined, {nickname: "Bot-01"});
+  await act(async () => app.props(p => p.onJoinRoom).onJoinRoom("invite", ""));
+  await event("room://state", app.idle);
+  const dormant = app.props(p => p.onReconnectLastHost);
+  await act(async () => dormant.onReconnectLastHost(dormant.channel, ""));
+  assert.deepEqual(app.calls.filter(c => c.cmd === "cmd_join_room").map(c => c.args.nickname),
+    ["Bot-01", "Bot-01"]);
+});

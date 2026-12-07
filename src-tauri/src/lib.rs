@@ -204,6 +204,8 @@ async fn cmd_start_host(
     nickname: Option<String>,
     password: Option<String>,
     strict_subnet_only: Option<bool>,
+    channel_id: Option<String>,
+    channel_name: Option<String>,
 ) -> Result<RoomStateSnapshot, String> {
     let settings = state.storage.load_settings()?;
     let resolved_cert_mode = cert_mode.unwrap_or(settings.cert_mode);
@@ -224,6 +226,8 @@ async fn cmd_start_host(
             resolved_nick,
             password,
             resolved_strict_subnet,
+            channel_id,
+            channel_name,
         )
         .await?;
 

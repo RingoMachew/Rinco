@@ -20,17 +20,19 @@ fn valid_wave(bytes: &[u8]) -> bool {
     if bytes.len() < 44
         || &bytes[..4] != b"RIFF"
         || &bytes[8..12] != b"WAVE"
-        || u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize != bytes.len() - 8
     {
         return false;
     }
+    let declared = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
+    let actual = bytes.len() - 8;
+    if declared.abs_diff(actual) > 1 { return false; }
     let mut chunks = &bytes[12..];
     let mut block_size = 0;
     let mut has_samples = false;
     while chunks.len() >= 8 {
         let size = u32::from_le_bytes(chunks[4..8].try_into().unwrap()) as usize;
         let body = &chunks[8..];
-        if size > body.len() || size + size % 2 > body.len() {
+        if size > body.len() {
             return false;
         }
         match &chunks[..4] {
@@ -58,15 +60,60 @@ fn valid_wave(bytes: &[u8]) -> bool {
             }
             _ => {}
         }
+        // Encoders differ on whether the final odd chunk's pad is counted or written.
+        let odd = size % 2 == 1;
+        if size == body.len() || (odd && size + 1 == body.len()) {
+            let logical_end = actual - (body.len() - size);
+            return has_samples && (declared == logical_end || (odd && declared == logical_end + 1));
+        }
         chunks = &body[size + size % 2..];
     }
-    chunks.is_empty() && has_samples
+    chunks == [0] && has_samples && declared == actual - 1
+}
+
+fn valid_mp3_tail(bytes: &[u8]) -> bool {
+    // APEv2 size includes its footer and items, but excludes its optional header.
+    fn padding_and_id3(mut tail: &[u8]) -> bool {
+        let padding = tail.iter().take_while(|&&b| b == 0).count();
+        if padding > 4096 { return false; }
+        tail = &tail[padding..];
+        if tail.starts_with(b"TAG") && tail.len() >= 128 { tail = &tail[128..]; }
+        tail.len() <= 4096 - padding && tail.iter().all(|&b| b == 0)
+    }
+    if padding_and_id3(bytes) { return true; }
+    if let Some(offset) = bytes.windows(8).position(|w| w == b"APETAGEX") {
+        let header = bytes.starts_with(b"APETAGEX") && bytes.get(23).is_some_and(|v| v & 0x20 != 0);
+        let start = if header { 32 } else { 0 };
+        let footer = if header {
+            if bytes.len() < 32 { return false; }
+            let size = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+            size
+        } else { offset };
+        let Some(tag) = bytes.get(footer..).and_then(|rest| rest.get(..32)) else { return false; };
+        if &tag[..8] != b"APETAGEX" || tag[20..24] != [0, 0, 0, if header { 0x80 } else { 0 }]
+            || !matches!(u32::from_le_bytes(tag[8..12].try_into().unwrap()), 1000 | 2000)
+            || footer < start || u32::from_le_bytes(tag[12..16].try_into().unwrap()) as usize != footer - start + 32 {
+            return false;
+        }
+        let count = u32::from_le_bytes(tag[16..20].try_into().unwrap());
+        let mut items = &bytes[start..footer];
+        for _ in 0..count {
+            if items.len() < 9 { return false; }
+            let length = u32::from_le_bytes(items[..4].try_into().unwrap()) as usize;
+            let Some(key_end) = items[8..].iter().position(|&b| b == 0) else { return false; };
+            let Some(rest) = items[9 + key_end..].get(length..) else { return false; };
+            items = rest;
+        }
+        if !items.is_empty() { return false; }
+        return padding_and_id3(&bytes[footer + 32..]);
+    }
+    false
 }
 
 // Validate complete MPEG Layer III frames, including common ID3v2/v1 wrappers.
 fn valid_mp3(mut bytes: &[u8]) -> bool {
     if bytes.starts_with(b"ID3") {
-        if bytes.len() < 10 || bytes[6..10].iter().any(|b| *b >= 128) {
+        if bytes.len() < 10 || !matches!(bytes[3], 2..=4) || bytes[6..10].iter().any(|b| *b >= 128) {
             return false;
         }
         let size = bytes[6..10]
@@ -82,11 +129,8 @@ fn valid_mp3(mut bytes: &[u8]) -> bool {
         };
         bytes = rest;
     }
-    if bytes.len() >= 128 && bytes[bytes.len() - 128..].starts_with(b"TAG") {
-        bytes = &bytes[..bytes.len() - 128];
-    }
     let mut frames = 0;
-    while bytes.len() >= 4 {
+    while bytes.len() >= 4 && bytes[0] == 0xff {
         let version = (bytes[1] >> 3) & 3;
         if bytes[0] != 255 || bytes[1] & 0xe6 != 0xe2 || version == 1 {
             return false;
@@ -121,7 +165,7 @@ fn valid_mp3(mut bytes: &[u8]) -> bool {
         bytes = rest;
         frames += 1;
     }
-    frames > 0 && bytes.is_empty()
+    frames > 0 && valid_mp3_tail(bytes)
 }
 
 fn validate(name: &str, bytes: &[u8]) -> Result<(), String> {
@@ -141,6 +185,42 @@ fn validate(name: &str, bytes: &[u8]) -> Result<(), String> {
 mod tests {
     use super::super::StorageBackend;
     use super::*;
+
+    #[test]
+    fn accepts_encoded_mp3_with_extended_id3_ape_and_padding() {
+        // Windows Media Foundation MP3 encoding of a generated 100 ms, 440 Hz tone.
+        let encoded = include_bytes!("../../tests/fixtures/join-tone.mp3");
+        assert!(valid_mp3(encoded));
+        assert_eq!(&encoded[..4], b"ID3\x03");
+        let mut tagged = encoded.to_vec();
+        tagged[5] |= 0x40;
+        tagged[9] += 10;
+        tagged.splice(10..10, [0, 0, 0, 6, 0, 0, 0, 0, 0, 0]);
+        tagged.extend_from_slice(b"APETAGEX");
+        tagged.extend_from_slice(&2000u32.to_le_bytes());
+        tagged.extend_from_slice(&32u32.to_le_bytes());
+        tagged.extend_from_slice(&[0; 16]);
+        tagged.extend_from_slice(b"TAG");
+        tagged.extend_from_slice(&[0; 125]);
+        tagged.extend_from_slice(&[0; 16]);
+        assert!(valid_mp3(&tagged));
+        tagged.push(1);
+        assert!(!valid_mp3(&tagged));
+    }
+
+    #[test]
+    fn accepts_wave_metadata_and_optional_final_pad() {
+        let mut wave = hex::decode("524946460000000057415645666d74201000000001000100401f0000401f000001000800").unwrap();
+        wave.extend_from_slice(b"LIST\x04\0\0\0INFOJUNK\x01\0\0\0x\0fact\x04\0\0\0\x01\0\0\0data\x01\0\0\0\x80");
+        let size = (wave.len() - 8) as u32;
+        wave[4..8].copy_from_slice(&(size + 1).to_le_bytes());
+        assert!(valid_wave(&wave));
+        wave.push(0);
+        wave[4..8].copy_from_slice(&size.to_le_bytes());
+        assert!(valid_wave(&wave));
+        wave.truncate(wave.len() - 2);
+        assert!(!valid_wave(&wave));
+    }
 
     #[test]
     fn checks_complete_mp3_frames_and_inclusive_wave_size_limit() {

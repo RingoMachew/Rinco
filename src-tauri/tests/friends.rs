@@ -142,7 +142,7 @@ async fn host(
         "Host".into(),
         password.map(str::to_owned),
         true,
-        None,
+        Default::default(),
     )
     .await
     .unwrap()

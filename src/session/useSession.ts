@@ -155,6 +155,8 @@ export function useSession() {
       nickname?: string,
       password?: string,
       strictSubnetOnly?: boolean,
+      channelId?: string,
+      channelName?: string,
     ) => {
       setBusy(true);
       setError(null);
@@ -171,6 +173,8 @@ export function useSession() {
           nickname,
           password: password || null,
           strictSubnetOnly,
+          channelId,
+          channelName,
         });
         publishRoom(snap);
         void refreshRecentRooms();

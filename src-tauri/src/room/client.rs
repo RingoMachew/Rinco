@@ -304,6 +304,7 @@ pub async fn join_room_with_store<R: tauri::Runtime>(
         signaling_reconnecting: false,
         role: "peer".to_string(),
         channel_id: invite.channel_id.clone(),
+        channel_name: None,
         host_instance_id: hs.host_instance_id,
         local_peer_id: hs.assigned_peer_id.clone(),
         mode: invite.mode.clone(),
@@ -649,6 +650,8 @@ async fn handle_peer_incoming<R: tauri::Runtime>(
             if !host_instance_id.is_empty() {
                 snap.host_instance_id = host_instance_id;
             }
+            snap.channel_name = env.payload["channel_name"].as_str()
+                .map(|s| crate::storage::friends::clean_label(s, 32)).filter(|s| !s.is_empty());
             snap.generation = generation;
             snap.max_members = max_members;
             snap.password_protected = password_protected;

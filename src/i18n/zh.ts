@@ -1,6 +1,9 @@
 import type { TranslationKey } from "./en.ts";
 
 export const zh: Record<TranslationKey, string> = {
+  soundUploaded: "已保存自定义进场音效。",
+  hostLeavePrompt: "房间内还有其他成员。转交房主可让他们继续通话，直接离开将关闭房间。",
+  leaveAnyway: "直接离开",
   friends: "好友",
   friendBadge: "好友",
   myFriendCard: "我的好友名片",

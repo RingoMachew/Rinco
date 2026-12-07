@@ -189,7 +189,7 @@ mod tests {
             "Host".into(),
             None,
             true,
-            None,
+            Default::default(),
         )
         .await
         .unwrap();
