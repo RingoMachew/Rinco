@@ -61,6 +61,7 @@ export function useCallMonitor(
   roomState: RoomStateSnapshot,
   stats: VoiceStatsSnapshot,
   muted: boolean,
+  stressAudio = false,
 ) {
   const [autoEnabled, setAutoEnabled] = useState(true);
   const [intervalSec, setIntervalSec] = useState(10);
@@ -193,6 +194,14 @@ export function useCallMonitor(
       rtc_rtt_ms: rtcRtt,
       candidate_pair: pairDesc,
       anomalies,
+      ...(stressAudio && {
+        signaling_reconnecting: rs.signaling_reconnecting,
+        peer_metrics: st.peerStats.map(peer => ({
+          peer_id: peer.peerId, ice_state: peer.iceConnectionState,
+          jitter_ms: peer.jitterMs ?? null, packets_lost: peer.packetsLost,
+          rtc_rtt_ms: peer.rttMs,
+        })),
+      }),
     };
 
     t.sampleCount += 1;
@@ -227,7 +236,7 @@ export function useCallMonitor(
       avgRtcRttMs: t.rttCount > 0 ? Math.round(t.rttSum / t.rttCount) : null,
       lastSample: sample,
     });
-  }, []);
+  }, [stressAudio]);
 
   useEffect(() => {
     if (!autoEnabled || !roomState.active) {

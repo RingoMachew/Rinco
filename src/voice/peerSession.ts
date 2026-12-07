@@ -63,6 +63,7 @@ export class PeerSession {
 
   private iceRestartAttempts = 0;
   private iceRestartTimer: ReturnType<typeof setTimeout> | null = null;
+  private recoveryDue = 0;
   private isRestartingIce = false;
 
   public localCandidates: string[] = [];
@@ -559,7 +560,11 @@ export class PeerSession {
   }
 
   public scheduleRecovery(delay: number): void {
-    if (this.iceRestartTimer !== null || this.pc.connectionState === "closed") return;
+    if (this.pc.connectionState === "closed") return;
+    const due = Date.now() + delay;
+    if (this.iceRestartTimer !== null && this.recoveryDue <= due) return;
+    this.clearIceRestartTimer();
+    this.recoveryDue = due;
     this.iceRestartTimer = setTimeout(() => {
       this.iceRestartTimer = null;
       if (!this.host.canSignal()) return;

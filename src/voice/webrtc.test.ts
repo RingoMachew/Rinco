@@ -724,6 +724,24 @@ async function recoveryFixture(t: import("node:test").TestContext) {
   return { engine, b, c, advance, getGumCalls };
 }
 
+test("new peers get an eight-second connection deadline and connected peers cancel it", async t => {
+  setupGlobals(0);
+  const engine = new VoiceEngine({ onStats() {}, onLog() {}, sendSignalOverride: async () => {} });
+  t.after(() => engine.dispose());
+  await engine.ensureMicrophone(null);
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  await engine.syncPeers("self", ["stalled", "healthy"], 1, null);
+  const [stalled, healthy] = FakePeerConnection.instances;
+  healthy.iceConnectionState = "completed";
+  healthy.oniceconnectionstatechange?.();
+  t.mock.timers.tick(7999);
+  assert.equal(stalled.createOfferOptions.length, 0);
+  t.mock.timers.tick(1);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(stalled.createOfferOptions, [{ iceRestart: true }]);
+  assert.equal(healthy.createOfferOptions.length, 0);
+});
+
 test("disconnected ICE restarts after four seconds and cancels recovery on connection", async t => {
   const { b, advance } = await recoveryFixture(t);
   await advance(3999);

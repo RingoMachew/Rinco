@@ -35,3 +35,4 @@ pnpm-debug.log*
 _ref_ui_structure/
 source-code.zip
 Rinco_icon.png
+.stress-runs/

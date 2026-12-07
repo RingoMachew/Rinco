@@ -393,15 +393,17 @@ async fn supervise<R: tauri::Runtime>(
 ) {
     loop {
         drive_socket(&runtime, &app, socket, rx).await;
+        if *runtime.shutdown_tx.borrow() { return; }
         runtime.incoming.lock().unwrap().take();
         runtime.outbound.lock().unwrap().tx = None;
         let snapshot = {
             let mut state = runtime.state.write().await;
+            if *runtime.shutdown_tx.borrow() { return; }
             state.signaling_reconnecting = true;
             state.clone()
         };
         emit_state(&app, &snapshot);
-        emit_network_alert(&app, "signaling_reconnecting", "Signaling reconnecting...");
+        emit_network_alert(&app, "signaling_reconnecting", "Signaling reconnecting...", Some(snapshot.host_instance_id));
         let mut delay = 2;
         let mut warned_about_pin = false;
         loop {
@@ -464,12 +466,12 @@ async fn supervise<R: tauri::Runtime>(
                     };
                     runtime.shutdown_tx.send_replace(true);
                     emit_state(&app, &snapshot);
-                    emit_network_alert(&app, "auth_err", &err);
+                    emit_network_alert(&app, "auth_err", &err, None);
                     return;
                 }
                 Err(err) => {
                     if !warned_about_pin && err.contains("指纹固定校验失败") {
-                        emit_network_alert(&app, "fingerprint_mismatch", "Host certificate fingerprint changed — please ask the host for a fresh invite code");
+                        emit_network_alert(&app, "fingerprint_mismatch", "Host certificate fingerprint changed — please ask the host for a fresh invite code", None);
                         warned_about_pin = true;
                     }
                     delay = (delay * 2).min(15);
@@ -548,7 +550,7 @@ async fn handle_peer_incoming<R: tauri::Runtime>(
                 .and_then(|v| v.as_str())
                 .unwrap_or("加入房间被房主拒绝");
             emit_log(app, "error", "wss-client", msg);
-            emit_network_alert(app, "auth_err", msg);
+            emit_network_alert(app, "auth_err", msg, None);
         }
         "hello" => {
             let host_instance_id = env
@@ -579,6 +581,8 @@ async fn handle_peer_incoming<R: tauri::Runtime>(
                     invite.new_host_instance_id == snap.host_instance_id || Some(&parsed.fp) == snap.fingerprint.as_ref() { return; }
                 let from_host_instance_id = snap.host_instance_id.clone();
                 drop(snap);
+                // This authenticated connection has handed off to a different pinned host.
+                runtime.shutdown_tx.send_replace(true);
                 HandoverEvent::Migrating { invite, stay_as_peer: true, from_host_instance_id }.emit(app);
             }
         }

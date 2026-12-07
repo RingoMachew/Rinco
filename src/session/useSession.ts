@@ -54,6 +54,15 @@ export function useSession() {
   loggingEnabledRef.current = loggingEnabled;
   const intentionalStopRef = useRef(false);
   const prevActiveRef = useRef(false);
+  const currentRoom = useRef(IDLE_ROOM_STATE);
+  const retiredRoom = useRef<RoomStateSnapshot | null>(null);
+  const publishRoom = useCallback((next: RoomStateSnapshot) => {
+    const old = currentRoom.current;
+    if (old.active && (!next.active || old.host_instance_id !== next.host_instance_id)) retiredRoom.current = old;
+    currentRoom.current = next;
+    setRoomState(next);
+    updateReportRoom(next);
+  }, [updateReportRoom]);
 
   const appendLog = useCallback(
     (level: LogEvent["level"], source: string, message: string) => {
@@ -96,7 +105,9 @@ export function useSession() {
 
     const unlistenStatePromise = listen<RoomStateSnapshot>("room://state", (event) => {
       const next = event.payload;
-      updateReportRoom(next);
+      const retired = retiredRoom.current;
+      if (next.active && retired && next.host_instance_id === retired.host_instance_id &&
+          next.local_peer_id === retired.local_peer_id) return;
       if (prevActiveRef.current && !next.active && !intentionalStopRef.current) {
         setUnexpectedDisconnect(true);
       }
@@ -105,7 +116,7 @@ export function useSession() {
         intentionalStopRef.current = false;
       }
       prevActiveRef.current = next.active;
-      setRoomState(next);
+      publishRoom(next);
       if (!next.signaling_reconnecting) {
         setNetworkAlert(prev => prev?.kind === "signaling_reconnecting" ? null : prev);
       }
@@ -118,6 +129,8 @@ export function useSession() {
       setNetworkStatus(event.payload);
     });
     const unlistenNetAlertPromise = listen<NetworkAlertEvent>("room://network-alert", (event) => {
+      if (event.payload.kind === "signaling_reconnecting" && event.payload.host_instance_id &&
+          event.payload.host_instance_id !== currentRoom.current.host_instance_id) return;
       setNetworkAlert(event.payload);
       if (event.payload.kind === "auth_err" || event.payload.kind === "fingerprint_mismatch") {
         setError(event.payload.message);
@@ -130,7 +143,7 @@ export function useSession() {
       void unlistenNetStatusPromise.then((u) => u());
       void unlistenNetAlertPromise.then((u) => u());
     };
-  }, [refreshAdapters, refreshRecentRooms, updateReportRoom]);
+  }, [refreshAdapters, refreshRecentRooms, publishRoom]);
 
   const startHost = useCallback(
     async (
@@ -159,8 +172,7 @@ export function useSession() {
           password: password || null,
           strictSubnetOnly,
         });
-        setRoomState(snap);
-        updateReportRoom(snap);
+        publishRoom(snap);
         void refreshRecentRooms();
         return snap;
       } catch (err) {
@@ -172,7 +184,7 @@ export function useSession() {
         setBusy(false);
       }
     },
-    [appendLog, refreshRecentRooms, updateReportRoom],
+    [appendLog, refreshRecentRooms, publishRoom],
   );
 
   const joinRoom = useCallback(
@@ -188,13 +200,12 @@ export function useSession() {
           nickname,
           password: password || null,
         });
-        updateReportRoom(snap);
-        setRoomState((prev) =>
-          prev.active && prev.host_instance_id === snap.host_instance_id && prev.channel_id === snap.channel_id &&
-          (prev.signaling_reconnecting || prev.generation > snap.generation)
-            ? prev
-            : snap,
-        );
+        const prev = currentRoom.current;
+        const newer = prev.active && prev.host_instance_id === snap.host_instance_id && prev.channel_id === snap.channel_id &&
+          (prev.signaling_reconnecting || prev.generation > snap.generation);
+        const next = newer ? prev : snap;
+        publishRoom(next);
+        if (!next.signaling_reconnecting) setNetworkAlert(alert => alert?.kind === "signaling_reconnecting" ? null : alert);
         void refreshRecentRooms();
         return snap;
       } catch (err) {
@@ -206,7 +217,7 @@ export function useSession() {
         setBusy(false);
       }
     },
-    [appendLog, refreshRecentRooms, updateReportRoom],
+    [appendLog, refreshRecentRooms, publishRoom],
   );
 
   const setMaxMembers = useCallback(
@@ -216,7 +227,7 @@ export function useSession() {
         const snap = await invoke<RoomStateSnapshot>("cmd_set_max_members", {
           maxMembers,
         });
-        setRoomState(snap);
+        if (currentRoom.current.active && currentRoom.current.host_instance_id === snap.host_instance_id) publishRoom(snap);
         return snap;
       } catch (err) {
         const msg = String(err);
@@ -225,7 +236,7 @@ export function useSession() {
         throw err;
       }
     },
-    [appendLog],
+    [appendLog, publishRoom],
   );
 
   const updateNickname = useCallback(
@@ -247,24 +258,30 @@ export function useSession() {
     setBusy(true);
     setError(null);
     intentionalStopRef.current = true;
+    const leaving = currentRoom.current.host_instance_id;
+    if (leaving) retiredRoom.current = currentRoom.current;
     setUnexpectedDisconnect(false);
     setNetworkAlert(null);
     setNetworkStatus({ ok: true, kind: "idle", reason: "" });
     try {
       await invoke("cmd_stop_room");
+      if (currentRoom.current.active && currentRoom.current.host_instance_id !== leaving) return false;
       prevActiveRef.current = false;
-      setRoomState(IDLE_ROOM_STATE);
-      updateReportRoom(IDLE_ROOM_STATE);
+      publishRoom(IDLE_ROOM_STATE);
+      return true;
     } catch (err) {
       const msg = String(err);
       setError(msg);
       appendLog("error", "session", `停止房间失败: ${msg}`);
+      intentionalStopRef.current = false;
+      if (retiredRoom.current?.host_instance_id === leaving) retiredRoom.current = null;
+      return false;
     } finally {
       setBusy(false);
     }
-  }, [appendLog]);
+  }, [appendLog, publishRoom]);
 
-  const handover = useHandover(roomState, joinRoom, stopRoom, refreshRecentRooms);
+  const handover = useHandover(roomState, currentRoom, joinRoom, stopRoom, refreshRecentRooms);
 
   return {
     ...handover, reports, reportUnavailable, sendMemberReport,

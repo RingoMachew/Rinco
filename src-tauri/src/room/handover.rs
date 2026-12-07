@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 const TIMEOUT: Duration = Duration::from_secs(15);
 pub struct PendingHandover {
+    session: std::sync::Weak<tokio::sync::Mutex<ActiveSession>>,
     id: String,
     target: String,
     stay: bool,
@@ -71,17 +72,20 @@ impl HandoverEvent {
     }
 }
 
-impl HostRuntime {
+impl RoomManager {
     pub async fn request_handover<R: Runtime>(
-        self: &Arc<Self>,
+        &self,
         app: AppHandle<R>,
         target: String,
         stay: bool,
     ) -> Result<String, String> {
+        let ActiveSession::Host(host) = self.active_session().await else {
+            return Err("Only the host can transfer the room".into());
+        };
         let id = Uuid::new_v4().to_string();
         let deadline = Instant::now() + TIMEOUT;
         {
-            let mut st = self.state.write().await;
+            let mut st = host.state.write().await;
             if st.pending_handover.is_some() || st.transferring {
                 return Err("Transfer already in progress".into());
             }
@@ -97,17 +101,18 @@ impl HostRuntime {
             let request = Request {
                 activation_receipt: true,
                 handover_id: id.clone(),
-                from_peer_id: self.local_peer_id.clone(),
+                from_peer_id: host.local_peer_id.clone(),
                 from_nickname: st.local_profile.0.clone(),
-                channel_id: self.channel_id.clone(),
-                mode: self.mode,
+                channel_id: host.channel_id.clone(),
+                mode: host.mode,
                 max_members: st.max_members,
-                password_protected: self.auth.is_password_protected(),
+                password_protected: host.auth.is_password_protected(),
             };
             peer.tx
                 .send(SignalEnvelope::new("handover_req", json!(request)))
                 .map_err(|_| "Member is offline")?;
             st.pending_handover = Some(PendingHandover {
+                session: Arc::downgrade(&self.session),
                 id: id.clone(),
                 target,
                 stay,
@@ -115,9 +120,9 @@ impl HostRuntime {
                 ready: None,
             });
         }
-        let weak = Arc::downgrade(self);
+        let weak = Arc::downgrade(&host);
         let timer_id = id.clone();
-        let mut stop = self.shutdown_tx.subscribe();
+        let mut stop = host.shutdown_tx.subscribe();
         tokio::spawn(async move {
             let mut expires = deadline;
             loop {
@@ -145,7 +150,9 @@ impl HostRuntime {
         });
         Ok(id)
     }
+}
 
+impl HostRuntime {
     pub async fn handover_response<R: Runtime>(
         self: &Arc<Self>,
         sender: &str,
@@ -254,6 +261,7 @@ impl HostRuntime {
         }
         let Some(invite) = p.ready.take() else { return };
         let stay = p.stay;
+        let owner = p.session.clone();
         let recipients: Vec<_> = st
             .peers
             .iter()
@@ -273,6 +281,13 @@ impl HostRuntime {
         tokio::spawn(async move {
             tokio::select! { _ = stop.changed() => return, _ = tokio::time::sleep(Duration::from_millis(250)) => {} }
             host.shutdown().await;
+            let Some(owner) = owner.upgrade() else { return };
+            let mut session = owner.lock().await;
+            if !matches!(&*session, ActiveSession::Host(current) if Arc::ptr_eq(current, &host)) {
+                return;
+            }
+            *session = ActiveSession::Idle;
+            drop(session);
             if let Some(app) = app {
                 HandoverEvent::Migrating {
                     invite,
@@ -286,18 +301,6 @@ impl HostRuntime {
 }
 
 impl RoomManager {
-    pub async fn request_handover(
-        &self,
-        app: AppHandle,
-        target: String,
-        stay: bool,
-    ) -> Result<String, String> {
-        let ActiveSession::Host(host) = self.active_session().await else {
-            return Err("Only the host can transfer the room".into());
-        };
-        host.request_handover(app, target, stay).await
-    }
-
     pub async fn reject_handover(&self, id: String, reason: Option<String>) -> Result<(), String> {
         let ActiveSession::Peer(peer) = self.active_session().await else {
             return Err("No pending request".into());

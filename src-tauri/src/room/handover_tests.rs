@@ -46,13 +46,45 @@ async fn host(app: &AppHandle<MockRuntime>) -> Arc<HostRuntime> {
 
 #[tokio::test]
 async fn three_members_migrate_over_pinned_tls() {
+    transfer_three_members(true).await;
+}
+
+#[tokio::test]
+async fn leaving_host_is_idle_while_two_members_continue_over_pinned_tls() {
+    transfer_three_members(false).await;
+}
+
+async fn manage_host(old: &Arc<HostRuntime>) -> RoomManager {
+    let manager = RoomManager::new(".".into());
+    *manager.session.lock().await = ActiveSession::Host(old.clone());
+    manager
+}
+
+fn reconnect_events(app: &AppHandle<MockRuntime>) -> mpsc::UnboundedReceiver<Value> {
+    let (tx, rx) = mpsc::unbounded_channel();
+    for name in ["room://state", "room://network-alert"] {
+        let tx = tx.clone();
+        app.listen(name, move |event| {
+            let payload: Value = serde_json::from_str(event.payload()).unwrap();
+            if payload["signaling_reconnecting"] == true || payload["kind"] == "signaling_reconnecting" {
+                tx.send(payload).unwrap();
+            }
+        });
+    }
+    rx
+}
+
+async fn transfer_three_members(stay: bool) {
     let a = mock_app();
     let b = mock_app();
     let c = mock_app();
     let mut a_events = events(a.handle());
     let mut b_events = events(b.handle());
     let mut c_events = events(c.handle());
+    let mut promoted_reconnects = reconnect_events(b.handle());
+    let mut observer_reconnects = reconnect_events(c.handle());
     let old = host(a.handle()).await;
+    let original = manage_host(&old).await;
     let (target, _) = join_room_runtime(
         b.handle().clone(),
         old.invite_code.clone(),
@@ -69,8 +101,8 @@ async fn three_members_migrate_over_pinned_tls() {
     )
     .await
     .unwrap();
-    let id = old
-        .request_handover(a.handle().clone(), target.local_peer_id(), true)
+    let id = original
+        .request_handover(a.handle().clone(), target.local_peer_id(), stay)
         .await
         .unwrap();
     assert_eq!(
@@ -112,18 +144,47 @@ async fn three_members_migrate_over_pinned_tls() {
     )
     .await
     .is_err());
+    assert_eq!(next(&mut a_events, "migrating").await["stay_as_peer"], stay);
+    assert!(matches!(original.active_session().await, ActiveSession::Idle));
+    assert!(tokio::net::TcpStream::connect(&old.listen_addr).await.is_err());
+    // Wait for the old client's socket driver to exit before checking its event history.
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while observer.send_envelope(SignalEnvelope::new("ping", json!({}))).is_ok() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }).await.unwrap();
+    assert!(!observer.state.read().await.signaling_reconnecting);
     observer.shutdown().await;
+    assert!(promoted_reconnects.try_recv().is_err());
+    assert!(observer_reconnects.try_recv().is_err());
     let (migrated, snap) = join_room_runtime(c.handle().clone(), code.into(), "C".into(), None)
         .await
         .unwrap();
     assert_eq!(snap.host_instance_id, migration["new_host_instance_id"]);
-    assert_eq!(next(&mut a_events, "migrating").await["stay_as_peer"], true);
     assert!(*old.shutdown_tx.borrow());
-    migrated.shutdown().await;
     let ActiveSession::Host(promoted) = manager.active_session().await else {
         panic!("promotion missing")
     };
+    let peers = promoted.snapshot().await.peers;
+    assert_eq!(peers.len(), 2);
+    assert!(peers.iter().any(|p| p.role == "host" && p.nickname == "B"));
+    assert!(peers.iter().any(|p| p.peer_id == migrated.local_peer_id() && p.nickname == "C"));
+    migrated.shutdown().await;
     promoted.shutdown().await;
+}
+
+#[tokio::test]
+async fn intentional_peer_shutdown_does_not_publish_a_reconnect() {
+    let a = mock_app();
+    let b = mock_app();
+    let mut reconnects = reconnect_events(b.handle());
+    let old = host(a.handle()).await;
+    let (peer, _) = join_room_runtime(b.handle().clone(), old.invite_code.clone(), "B".into(), None)
+        .await.unwrap();
+    peer.shutdown().await;
+    old.shutdown().await;
+    assert!(!peer.state.read().await.signaling_reconnecting);
+    assert!(reconnects.try_recv().is_err());
 }
 
 #[tokio::test]
@@ -134,6 +195,7 @@ async fn invalid_responses_decline_and_bind_failure_preserve_original_room() {
     let mut host_events = events(a.handle());
     let mut target_events = events(b.handle());
     let old = host(a.handle()).await;
+    let original = manage_host(&old).await;
     let (target, _) = join_room_runtime(
         b.handle().clone(),
         old.invite_code.clone(),
@@ -152,7 +214,7 @@ async fn invalid_responses_decline_and_bind_failure_preserve_original_room() {
     .unwrap();
     let manager = RoomManager::new(".".into());
     *manager.session.lock().await = ActiveSession::Peer(target.clone());
-    let id = old
+    let id = original
         .request_handover(a.handle().clone(), target.local_peer_id(), false)
         .await
         .unwrap();
@@ -193,7 +255,7 @@ async fn invalid_responses_decline_and_bind_failure_preserve_original_room() {
     assert!(old.state.read().await.pending_handover.is_some());
     manager.reject_handover(id, None).await.unwrap();
     next(&mut host_events, "rejected").await;
-    let id = old
+    let id = original
         .request_handover(a.handle().clone(), target.local_peer_id(), false)
         .await
         .unwrap();
@@ -232,6 +294,7 @@ async fn unanswered_transfer_expires_and_leaves_members_connected() {
     let b = mock_app();
     let mut host_events = events(a.handle());
     let old = host(a.handle()).await;
+    let original = manage_host(&old).await;
     let (target, _) = join_room_runtime(
         b.handle().clone(),
         old.invite_code.clone(),
@@ -240,7 +303,7 @@ async fn unanswered_transfer_expires_and_leaves_members_connected() {
     )
     .await
     .unwrap();
-    let id = old
+    let id = original
         .request_handover(a.handle().clone(), target.local_peer_id(), true)
         .await
         .unwrap();

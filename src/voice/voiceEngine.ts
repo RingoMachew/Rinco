@@ -15,6 +15,7 @@ import {
   InputAudioPipeline,
 } from "./audioPipeline.ts";
 import { PeerSession, type PeerSessionHost } from "./peerSession.ts";
+import { createSyntheticAudioSource, type SyntheticAudioSource } from "./syntheticAudio.ts";
 
 export interface IceRestartFeedback {
   status: IceRestartStatus;
@@ -22,6 +23,7 @@ export interface IceRestartFeedback {
 }
 
 export interface VoiceEngineCallbacks {
+  syntheticAudioFactory?: typeof createSyntheticAudioSource;
   onLog: (level: LogEvent["level"], source: string, message: string) => void;
   onStats: (stats: VoiceStatsSnapshot) => void;
   onIceRestartState?: (feedback: IceRestartFeedback) => void;
@@ -38,6 +40,24 @@ export interface VoiceEngineCallbacks {
 const MAX_PENDING_PRE_SESSION_SIGNALS = 64;
 
 export class VoiceEngine {
+  private syntheticEnabled = false;
+  private toneHz = 330;
+  private syntheticSource: SyntheticAudioSource | null = null;
+
+  public async setSyntheticAudioMode(enabled: boolean, toneHz = 330): Promise<void> {
+    if (this.syntheticEnabled === enabled && (!enabled || this.toneHz === toneHz)) return;
+    this.syntheticEnabled = enabled;
+    this.toneHz = toneHz;
+    if (this.pendingCapture || this.inputPipeline.hasLiveTrack()) {
+      await this.switchInputDevice(this.inputDeviceId);
+    }
+  }
+
+  private releaseInput(): void {
+    this.inputPipeline.teardown();
+    this.syntheticSource?.dispose();
+    this.syntheticSource = null;
+  }
   private readonly callbacks: VoiceEngineCallbacks;
   private readonly inputPipeline = new InputAudioPipeline();
   private sessions = new Map<string, PeerSession>();
@@ -187,7 +207,7 @@ export class VoiceEngine {
   private handleInputTrackEnded(reason: string): void {
     if (!this.inputPipeline.rawTrack && this.muted) return;
     this.setMuted(true);
-    this.inputPipeline.teardown();
+    this.releaseInput();
     this.callbacks.onLog("warn", "voice", `${reason}，已自动锁定静音`);
     this.callbacks.onInputDeviceLost?.(true, reason);
   }
@@ -197,7 +217,7 @@ export class VoiceEngine {
     const audioOutputs = devices.filter((d) => d.kind === "audiooutput");
 
     if (
-      this.inputDeviceId !== null &&
+      !this.syntheticEnabled && this.inputDeviceId !== null &&
       this.inputPipeline.hasLiveTrack() &&
       !audioInputs.some((d) => d.deviceId === this.inputDeviceId)
     ) {
@@ -285,22 +305,28 @@ export class VoiceEngine {
 
   private async captureMicrophone(deviceId: string | null, generation: number): Promise<MediaStreamTrack> {
     const audioConstraints = buildAudioTrackConstraints(deviceId, this.audioProcessing);
-    const stream = await navigator.mediaDevices.getUserMedia({
+    const source = this.syntheticEnabled
+      ? (this.callbacks.syntheticAudioFactory ?? createSyntheticAudioSource)({ toneHz: this.toneHz })
+      : null;
+    const stream = source?.stream ?? await navigator.mediaDevices.getUserMedia({
       audio: audioConstraints,
       video: false,
     });
     const tracks = stream.getAudioTracks();
     if (generation !== this.captureGeneration) {
+      source?.dispose();
       for (const stale of tracks) stale.stop();
       throw new DOMException("Microphone request superseded", "AbortError");
     }
     const [track, ...unused] = tracks;
     for (const extra of unused) extra.stop();
     if (!track) {
+      source?.dispose();
       throw new Error("未获取到可用的音频输入轨道");
     }
 
-    this.inputPipeline.teardown();
+    this.releaseInput();
+    this.syntheticSource = source;
     this.bindRawTrackEnded(track);
     try {
       await this.inputPipeline.buildProcessedInput(
@@ -308,11 +334,11 @@ export class VoiceEngine {
         (msg) => this.callbacks.onLog("warn", "voice", msg),
       );
     } catch (err) {
-      if (this.inputPipeline.rawTrack === track) this.inputPipeline.teardown();
+      if (this.inputPipeline.rawTrack === track) this.releaseInput();
       throw err;
     }
     if (generation !== this.captureGeneration) {
-      if (this.inputPipeline.rawTrack === track) this.inputPipeline.teardown();
+      if (this.inputPipeline.rawTrack === track) this.releaseInput();
       throw new DOMException("Microphone request superseded", "AbortError");
     }
     const processed = this.inputPipeline.processedTrack!;
@@ -447,6 +473,7 @@ export class VoiceEngine {
       const session = new PeerSession(localPeerId, pid, generation, track, stream, this.peerHost());
       session.setPeerVolume(this.peerVolumes.get(pid) ?? 1.0);
       this.sessions.set(pid, session);
+      session.scheduleRecovery(8000);
 
       const buffered = this.pendingPreSessionSignals.get(pid);
       if (buffered && buffered.length > 0) {
@@ -681,7 +708,11 @@ export class VoiceEngine {
 
   public disconnect(): void {
     this.closePeerConnection();
-    this.inputPipeline.teardown();
+    this.releaseInput();
+  }
+
+  public disconnectAll(): void {
+    this.disconnect();
   }
 
   public dispose(): void {

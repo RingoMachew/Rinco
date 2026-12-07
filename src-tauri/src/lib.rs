@@ -3,6 +3,9 @@ pub mod network;
 pub mod room;
 pub mod security;
 pub mod storage;
+mod stress;
+use stress::StressRuntimeConfig;
+use std::sync::Mutex;
 
 use chrono::Utc;
 use desktop::ShortcutManager;
@@ -30,6 +33,11 @@ fn to_security_cert_mode(mode: CertModeSetting) -> CertMode {
 }
 
 #[tauri::command]
+fn cmd_get_stress_config(config: State<'_, Mutex<StressRuntimeConfig>>) -> Result<StressRuntimeConfig, String> {
+    Ok(config.lock().map_err(|_| "Runtime configuration unavailable")?.take_for_frontend())
+}
+
+#[tauri::command]
 fn cmd_list_adapters() -> Result<Vec<NetworkAdapterInfo>, String> {
     list_ipv4_adapters()
 }
@@ -38,7 +46,7 @@ fn cmd_list_adapters() -> Result<Vec<NetworkAdapterInfo>, String> {
 fn cmd_load_settings(app: AppHandle, state: State<'_, AppState>) -> Result<AppSettings, String> {
     let settings = state.storage.load_settings()?;
     #[cfg(desktop)]
-    app.state::<desktop::tray::TrayState>().set_close_preference(settings.minimize_to_tray_on_close);
+    if let Some(tray) = app.try_state::<desktop::tray::TrayState>() { tray.set_close_preference(settings.minimize_to_tray_on_close); }
     Ok(settings)
 }
 
@@ -46,14 +54,14 @@ fn cmd_load_settings(app: AppHandle, state: State<'_, AppState>) -> Result<AppSe
 fn cmd_save_settings(app: AppHandle, state: State<'_, AppState>, settings: AppSettings) -> Result<(), String> {
     state.storage.save_settings(&settings)?;
     #[cfg(desktop)]
-    app.state::<desktop::tray::TrayState>().set_close_preference(settings.minimize_to_tray_on_close);
+    if let Some(tray) = app.try_state::<desktop::tray::TrayState>() { tray.set_close_preference(settings.minimize_to_tray_on_close); }
     Ok(())
 }
 
 #[tauri::command]
 fn cmd_sync_tray_state(app: AppHandle, muted: bool, in_room: bool) -> Result<(), String> {
     #[cfg(desktop)]
-    app.state::<desktop::tray::TrayState>().sync(muted, in_room).map_err(|err| err.to_string())?;
+    if let Some(tray) = app.try_state::<desktop::tray::TrayState>() { tray.sync(muted, in_room).map_err(|err| err.to_string())?; }
     Ok(())
 }
 
@@ -263,6 +271,7 @@ fn cmd_append_monitor_log(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let config = StressRuntimeConfig::from_process();
     let builder = tauri::Builder::default();
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let builder = builder.plugin(tauri_plugin_global_shortcut::Builder::new().build());
@@ -271,11 +280,11 @@ pub fn run() {
     let builder = builder.on_window_event(desktop::tray::on_window_event);
 
     builder
-        .setup(|app| {
-            let data_dir = app
-                .path()
-                .app_data_dir()
-                .map_err(|e| format!("解析应用数据目录失败: {}", e))?;
+        .setup(move |app| {
+            let data_dir = match &config.data_dir {
+                Some(path) => path.clone(),
+                None => app.path().app_data_dir().map_err(|e| format!("解析应用数据目录失败: {}", e))?,
+            };
 
             let storage = Arc::new(
                 JsonFileStorage::new(&data_dir)
@@ -287,9 +296,10 @@ pub fn run() {
             let settings = storage.load_settings().unwrap_or_default();
             let _ = shortcuts.register_mute_shortcut(app.handle(), &settings.mute_shortcut);
             #[cfg(desktop)]
-            desktop::tray::install(app.handle(), settings.minimize_to_tray_on_close)?;
+            if !config.disable_tray { desktop::tray::install(app.handle(), settings.minimize_to_tray_on_close)?; }
             desktop::power::start_power_monitor(app.handle())?;
 
+            app.manage(Mutex::new(config));
             app.manage(AppState {
                 storage,
                 room,
@@ -299,6 +309,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            cmd_get_stress_config,
             cmd_list_adapters,
             cmd_load_settings,
             cmd_save_settings,

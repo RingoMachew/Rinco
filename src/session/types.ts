@@ -106,6 +106,7 @@ export interface NetworkStatusEvent {
 }
 
 export interface NetworkAlertEvent {
+  host_instance_id?: string;
   kind: string;
   message: string;
 }

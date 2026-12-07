@@ -367,12 +367,14 @@ impl HostRuntime {
     }
 
     pub async fn shutdown(&self) {
-        let _ = self.shutdown_tx.send(true);
-        let mut tasks = self.tasks.lock().await;
-        for handle in tasks.drain(..) {
+        self.shutdown_tx.send_replace(true);
+        let tasks = std::mem::take(&mut *self.tasks.lock().await);
+        for handle in &tasks {
             handle.abort();
         }
-        drop(tasks);
+        for handle in tasks {
+            let _ = handle.await;
+        }
         let mut st = self.state.write().await;
         st.peers.clear();
         st.mesh_reports.clear();

@@ -113,6 +113,8 @@ pub struct NetworkStatusEvent {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NetworkAlertEvent {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_instance_id: Option<String>,
     pub kind: String,
     pub message: String,
 }
@@ -159,10 +161,11 @@ pub fn emit_network_status<R: tauri::Runtime>(app: &AppHandle<R>, ok: bool, kind
     );
 }
 
-pub fn emit_network_alert<R: tauri::Runtime>(app: &AppHandle<R>, kind: &str, message: impl Into<String>) {
+pub fn emit_network_alert<R: tauri::Runtime>(app: &AppHandle<R>, kind: &str, message: impl Into<String>, host_instance_id: Option<String>) {
     let _ = app.emit(
         "room://network-alert",
         NetworkAlertEvent {
+            host_instance_id,
             kind: kind.to_string(),
             message: message.into(),
         },

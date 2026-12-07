@@ -2,6 +2,7 @@ import { HandoverModal } from "./modals/HandoverModal";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toFriendlyError } from "../session/errorTranslator";
 import { useSession } from "../session/useSession";
+import { useStressConfig } from "../session/useStressConfig";
 import { useSettings } from "../settings/useSettings";
 import { useCallMonitor } from "../voice/useCallMonitor";
 import { useVoice } from "../voice/useVoice";
@@ -87,7 +88,8 @@ export function RincoApp() {
     toggleMuteRef.current(fromShortcut);
   }, []);
 
-  const { settings, updateSettings, applyMuteShortcut } = useSettings(
+  const { config: stress, password: stressPassword } = useStressConfig();
+  const { loaded, settings, updateSettings, applyMuteShortcut } = useSettings(
     handleShortcutToggle,
     appendLog,
   );
@@ -132,6 +134,7 @@ export function RincoApp() {
     changeInputGain,
     changeOutputVolume,
     recoverPeers,
+    deafenNextJoin,
   } = useVoice(
     roomState,
     settings.input_device_id,
@@ -143,6 +146,9 @@ export function RincoApp() {
     audioOptions,
     networkStatus.ok,
     settings.auto_mute_on_lock,
+    stress?.syntheticAudio,
+    stress?.toneHz,
+    handoverState.migrationHost,
   );
 
   const retryConnections = async () => {
@@ -159,13 +165,24 @@ export function RincoApp() {
     summary: monitorSummary,
     formatDuration,
     buildMarkdownReport,
-  } = useCallMonitor(roomState, stats, muted);
+  } = useCallMonitor(roomState, stats, muted, stress?.syntheticAudio);
 
   const [themeId, setThemeId] = useState<RincoThemeId>(() => loadSavedTheme());
   const [activeView, setActiveView] = useState<ActiveNavView>({
     kind: "quick-call",
   });
   const [transferOpen, setTransferOpen] = useState(false);
+  const autoJoinStarted = useRef(false);
+  useEffect(() => {
+    if (!loaded || !stress?.autoJoinInvite || autoJoinStarted.current) return;
+    autoJoinStarted.current = true;
+    deafenNextJoin.current = stress.autoDeafen;
+    const joining = joinRoom(stress.autoJoinInvite, stress.nickname ?? undefined, stressPassword.current ?? undefined);
+    stressPassword.current = null;
+    void joining.then(snap => {
+      if (snap.mode === "persistent") setActiveView({ kind: "channel", channelId: snap.channel_id });
+    }).catch(() => { deafenNextJoin.current = false; }); // useSession surfaces the join error.
+  }, [loaded, stress, joinRoom, stressPassword, deafenNextJoin]);
   useEffect(() => {
     setTransferOpen(false);
   }, [roomState.host_instance_id]);
@@ -469,8 +486,10 @@ export function RincoApp() {
       />
 
       <main className="flex-1 flex flex-col min-w-0 min-h-0 relative bg-base">
+        {stress?.syntheticAudio && <div className="px-5 py-1 text-xs bg-warn-surface text-warn-text">STRESS MODE (Synthetic Audio)</div>}
         {(handoverState.statusMessage || handoverState.pendingTarget || handoverState.working) && !handoverState.migration && (
-          <div role="status" className="flex items-center justify-between bg-elevated border-b border-border-subtle px-5 py-2 text-sm">
+          <div role={handoverState.statusError ? "alert" : "status"} className={`flex items-center justify-between border-b px-5 py-2 text-sm ${handoverState.statusError
+            ? "bg-danger-surface border-danger-border text-danger-text" : "bg-elevated border-border-subtle"}`}>
             {handoverState.pendingTarget ? "Waiting for the member to accept the transfer…" :
               handoverState.working ? "Transferring host…" : handoverState.statusMessage}
             {!handoverState.pendingTarget && !handoverState.working && <button onClick={dismissHandover}>Dismiss</button>}
@@ -618,7 +637,7 @@ export function RincoApp() {
                 await updateSettings({ output_device_id: id });
                 await changeOutputDevice(id);
               }}
-              onLeaveRoom={stopRoom}
+              onLeaveRoom={async () => { await stopRoom(); }}
               onOpenDiagnostics={() => { setOpenReports(false); setActiveView({ kind: "diagnostics" }); }}
             />
           ) : activeView.kind === "channel" && selectedChannel ? (
@@ -659,7 +678,8 @@ export function RincoApp() {
           status={handoverState.statusMessage} busy={handoverState.working}
           onRequest={(target, stay) => { setTransferOpen(false); void requestHandover(target, stay); }}
           onAccept={(port, password) => void acceptHandover({ port, password, bindIp: selectedIp,
-            certMode: settings.cert_mode, nickname: settings.nickname, strictSubnetOnly: settings.strict_subnet_only })}
+            certMode: settings.cert_mode, nickname: roomState.peers.find(p => p.peer_id === roomState.local_peer_id)?.nickname?.trim() || settings.nickname,
+            strictSubnetOnly: settings.strict_subnet_only })}
           onJoin={password => void completeHandoverJoin(password)}
           onCancel={() => {
             setTransferOpen(false);

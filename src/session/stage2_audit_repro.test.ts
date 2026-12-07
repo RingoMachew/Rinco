@@ -18,7 +18,7 @@ function mount(t, read, ipc = () => []) {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   const root = createRoot(Object.assign(new EventTarget(), { nodeType: 1, tagName: "DIV", ownerDocument: doc }));
   mockIPC(ipc, { shouldMockEvents: true });
-  function Probe() { read(); return null; }
+  function Probe() { return read() ?? null; }
   t.after(async () => {
     await act(async () => root.unmount());
     clearMocks();
@@ -150,4 +150,147 @@ test("Quick Call omits the Trusted label when history contains only a blank valu
   await render();
   const badge = findProps(tree, p => Array.isArray(p.children) && p.children.includes("Trusted"));
   assert.equal(Boolean(badge), false, "Trusted shown for a blank fingerprint");
+});
+
+// Render the application hooks, navigation and actual modal form. Stub only desktop/media APIs.
+async function handoverApp(t, ipc = () => []) {
+  const App = component("src/ui/RincoApp.tsx", "RincoApp");
+  const Modal = component("src/ui/modals/HandoverModal.tsx", "HandoverModal");
+  const calls = [], tracks = [], connections = [];
+  let tree, dialog;
+  function Form(props) { dialog = Modal(props); return null; }
+  const render = mount(t, () => {
+    tree = App();
+    const props = findProps(tree, p => typeof p.onRequest === "function");
+    dialog = null;
+    return props && createElement(Form, props);
+  }, (cmd, args) => {
+    calls.push({ cmd, args });
+    if (cmd === "cmd_request_handover") return "transfer";
+    if (cmd === "cmd_get_stress_config") return null;
+    return ipc(cmd, args);
+  });
+  globalThis.document = { documentElement: { setAttribute() {} }, createElement: () => ({ pause() {}, remove() {} }) };
+  globalThis.RTCPeerConnection = class {
+    constructor() { connections.push(this); }
+    connectionState = "new";
+    addTrack() { return { replaceTrack: async () => {} }; }
+    async getStats() { return new Map(); }
+    close() { this.connectionState = "closed"; }
+  };
+  Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: Object.assign(new EventTarget(), {
+    enumerateDevices: async () => [],
+    getUserMedia: async () => {
+      const track = { readyState: "live", stop() { this.readyState = "ended"; } };
+      tracks.push(track);
+      return { getAudioTracks: () => [track] };
+    },
+  }) });
+  t.after(() => { delete globalThis.document; delete globalThis.RTCPeerConnection; delete navigator.mediaDevices; });
+  await render();
+  const props = pred => findProps(tree, pred);
+  const idle = props(p => p.activeView).roomState;
+  const peer = (id, role, nickname) => ({ peer_id: id, role, nickname, capabilities: ["host_handover_v1"] });
+  const room = { ...idle, active: true, role: "host", mode: "persistent", host_instance_id: "old",
+    channel_id: "channel", local_peer_id: "a", peers: [peer("a", "host", "Alpha"), peer("b", "peer", "Bot-01")] };
+  const submit = () => act(async () => findProps(dialog, p => p.onSubmit).onSubmit({ preventDefault() {} }));
+  return { calls, props, tracks, connections, idle, room, submit, field: pred => findProps(dialog, pred) };
+}
+
+for (const idleFirst of [false, true]) {
+test(`Leave room releases media and returns to Quick Call with idle delivered ${idleFirst ? "before" : "after"} migration`, async t => {
+  const stopped = Promise.withResolvers();
+  const app = await handoverApp(t, cmd => cmd === "cmd_stop_room" ? stopped.promise : []);
+  await event("room://state", app.room);
+  await act(async () => app.props(p => p.activeView).onSelectView({ kind: "channel", channelId: "channel" }));
+  await act(async () => app.props(p => p.onTransferHost).onTransferHost());
+  await act(async () => app.field(p => p.value === "stay").onChange({ target: { value: "leave" } }));
+  await app.submit();
+  assert.deepEqual(app.calls.find(c => c.cmd === "cmd_request_handover").args, { targetPeerId: "b", stayAsPeer: false });
+  if (idleFirst) await event("room://state", app.idle);
+  await event("room://handover", { status: "migrating", handover_id: "transfer", channel_id: "channel",
+    from_host_instance_id: "old", stay_as_peer: false, invite_code: "successor" });
+  assert.equal(app.calls.filter(c => c.cmd === "cmd_stop_room").length, 1);
+  await event("room://state", app.idle);
+  await event("room://state", app.room);
+  await act(async () => stopped.resolve());
+  await event("room://state", app.room);
+  assert.equal(app.props(p => p.activeView).roomState.active, false);
+  assert.equal(app.props(p => p.activeView).activeView.kind, "quick-call");
+  assert.ok(app.props(p => p.onStartHost && p.onJoinRoom));
+  assert.ok(app.props(p => p.role === "status" && p.children.includes("Host transferred. You left the room.")));
+  assert.ok(app.tracks.length && app.tracks.every(t => t.readyState === "ended"));
+  assert.ok(app.connections.length && app.connections.every(pc => pc.connectionState === "closed"));
+  assert.ok(!app.calls.some(c => c.cmd === "cmd_join_room"));
+});
+}
+
+test("accepting the transfer preserves the member's room nickname and republishes mute and deafen", async t => {
+  const app = await handoverApp(t);
+  const before = { ...app.room, role: "peer", local_peer_id: "b", mode: "ephemeral" };
+  await event("room://state", before);
+  const view = app.props(p => p.onToggleDeafen);
+  await act(async () => { view.onToggleMute(); view.onToggleDeafen(); });
+  await event("room://handover", { status: "incoming_request", handover_id: "transfer", channel_id: "channel",
+    max_members: 4, mode: "ephemeral" });
+  await app.submit();
+  assert.equal(app.calls.find(c => c.cmd === "cmd_accept_handover").args.nickname, "Bot-01");
+  const updates = () => app.calls.filter(c => c.cmd === "cmd_update_voice_state");
+  const count = updates().length;
+  await event("room://state", { ...before, signaling_reconnecting: true });
+  assert.equal(updates().length, count);
+  await event("room://state", { ...before, role: "host", host_instance_id: "successor", local_peer_id: "new-b" });
+  assert.equal(updates().length, count + 1);
+  assert.deepEqual(updates().at(-1).args, { isMicMuted: true, isDeafened: true });
+});
+
+test("transfer rejection, failure and timeout render the danger banner", async t => {
+  const app = await handoverApp(t);
+  await event("room://state", { ...app.room, mode: "ephemeral" });
+  for (const status of ["rejected", "failed", "timeout"]) {
+    await act(async () => app.props(p => p.onTransferHost).onTransferHost());
+    await app.submit();
+    await event("room://handover", { status, handover_id: "transfer", reason: "Member unavailable" });
+    const banner = app.props(p => p.role === "alert" && p.className.includes("bg-danger-surface"));
+    assert.match(banner.className, /border-danger-border text-danger-text/);
+    assert.ok(banner.children.includes(status === "timeout" ? "Transfer request timed out." : "Member unavailable"));
+  }
+});
+
+test("password migration releases input during the prompt and restores mute and deafen at the successor", async t => {
+  let successor;
+  const app = await handoverApp(t, cmd => cmd === "cmd_join_room" ? successor : []);
+  const before = { ...app.room, role: "peer", local_peer_id: "b", mode: "ephemeral" };
+  successor = { ...before, host_instance_id: "new", local_peer_id: "new-b", peers: [] };
+  await event("room://state", before);
+  const view = app.props(p => p.onToggleDeafen);
+  await act(async () => { view.onToggleMute(); view.onToggleDeafen(); });
+  await event("room://handover", { status: "migrating", handover_id: "transfer", channel_id: "channel",
+    from_host_instance_id: "old", new_host_instance_id: "new", stay_as_peer: true, password_required: true,
+    invite_code: "successor" });
+  assert.ok(app.tracks.length && app.tracks.every(t => t.readyState === "ended"));
+  await act(async () => app.field(p => p.type === "password").onChange({ target: { value: "fixture" } }));
+  await app.submit();
+  assert.equal(app.props(p => p.activeView).roomState.host_instance_id, "new");
+  assert.deepEqual(app.calls.filter(c => c.cmd === "cmd_update_voice_state").at(-1).args,
+    { isMicMuted: true, isDeafened: true });
+});
+
+test("a successful migrated join clears reconnect warnings and ignores alerts from the old host", async t => {
+  const result = Promise.withResolvers();
+  let session, joining;
+  const render = mount(t, () => { session = useSession(); }, cmd => cmd === "cmd_join_room" ? result.promise : []);
+  await render();
+  const room = { ...session.roomState, active: true, role: "peer", host_instance_id: "old", channel_id: "channel" };
+  await event("room://state", room);
+  await act(async () => { joining = session.joinRoom("successor"); });
+  const alert = { kind: "signaling_reconnecting", host_instance_id: "old", message: "Signaling reconnecting..." };
+  await event("room://network-alert", alert);
+  assert.equal(session.networkAlert.kind, alert.kind);
+  await act(async () => { result.resolve({ ...room, host_instance_id: "new" }); await joining; });
+  assert.equal(session.networkAlert, null);
+  await event("room://network-alert", alert);
+  await event("room://state", { ...room, signaling_reconnecting: true });
+  assert.equal(session.networkAlert, null);
+  assert.equal(session.roomState.host_instance_id, "new");
 });

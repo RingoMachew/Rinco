@@ -44,6 +44,9 @@ export function useVoice(
   audioOptions?: VoiceAudioOptions,
   networkOk = true,
   autoMuteOnLock = true,
+  syntheticAudio = false,
+  toneHz = 330,
+  migrationHost = "",
 ) {
   const [muted, setMuted] = useState(true);
   const [deafened, setDeafened] = useState(false);
@@ -77,6 +80,12 @@ export function useVoice(
     });
   }
 
+  useEffect(() => {
+    void engineRef.current!.setSyntheticAudioMode(syntheticAudio, toneHz).catch(err =>
+      onLog("error", "voice", String(err)));
+  }, [syntheticAudio, toneHz, onLog]);
+
+  const deafenNextJoin = useRef(false);
   const refreshDevices = useCallback(async () => {
     try {
       const devices = await navigator.mediaDevices.enumerateDevices();
@@ -121,27 +130,38 @@ export function useVoice(
   inputDeviceIdRef.current = inputDeviceId;
 
   const lastMeshReportRef = useRef<string>("");
+  const resumeVoiceAt = useRef("");
+  const pausedForHost = roomState.active ? "" : migrationHost;
 
   // Apply configured initial mute state when entering a room; force safe mute on leave
   useEffect(() => {
     const engine = engineRef.current!;
     setPeerVolumes({});
     engine.clearPeerVolumes();
+    lastMeshReportRef.current = "";
+    if (pausedForHost) {
+      // The mesh effect releases the capture during the migration/password prompt.
+      resumeVoiceAt.current = pausedForHost;
+      return;
+    }
     if (roomState.active) {
+      const resume = resumeVoiceAt.current === roomState.host_instance_id && !!resumeVoiceAt.current;
+      resumeVoiceAt.current = "";
+      if (resume) return;
       const initialMuted = !defaultUnmutedRef.current;
       engine.setMuted(initialMuted);
       setMuted(initialMuted);
-      engine.setDeafened(false);
-      setDeafened(false);
-      lastMeshReportRef.current = "";
+      engine.setDeafened(deafenNextJoin.current);
+      setDeafened(deafenNextJoin.current);
+      deafenNextJoin.current = false;
     } else {
+      resumeVoiceAt.current = "";
       engine.setMuted(true);
       setMuted(true);
       engine.setDeafened(false);
       setDeafened(false);
-      lastMeshReportRef.current = "";
     }
-  }, [roomState.active, roomState.channel_id]);
+  }, [roomState.active, roomState.channel_id, pausedForHost]);
 
   const autoMuteRef = useRef(autoMuteOnLock);
   autoMuteRef.current = autoMuteOnLock;
@@ -163,12 +183,12 @@ export function useVoice(
 
   // Report voice_state (mic muted / deafened) to Host whenever changed in an active room
   useEffect(() => {
-    if (!roomState.active) return;
+    if (!roomState.active || roomState.signaling_reconnecting) return;
     void invoke("cmd_update_voice_state", {
-      isMicMuted: muted,
-      isDeafened: deafened,
+      isMicMuted: engineRef.current!.isMuted(),
+      isDeafened: engineRef.current!.isDeafened(),
     }).catch(() => {});
-  }, [roomState.active, muted, deafened]);
+  }, [roomState.active, roomState.host_instance_id, roomState.local_peer_id, roomState.signaling_reconnecting, muted, deafened]);
 
   // Report non-fully-connected Mesh pairs every 3s (only when unreachable set changes)
   useEffect(() => {
@@ -354,6 +374,7 @@ export function useVoice(
   }, []);
 
   return {
+    deafenNextJoin,
     muted,
     deafened,
     peerVolumes,

@@ -26,14 +26,14 @@ enum ActiveSession {
 
 pub struct RoomManager {
     data_dir: PathBuf,
-    session: Mutex<ActiveSession>,
+    session: Arc<Mutex<ActiveSession>>,
 }
 
 impl RoomManager {
     pub fn new(data_dir: PathBuf) -> Self {
         Self {
             data_dir,
-            session: Mutex::new(ActiveSession::Idle),
+            session: Arc::new(Mutex::new(ActiveSession::Idle)),
         }
     }
 
