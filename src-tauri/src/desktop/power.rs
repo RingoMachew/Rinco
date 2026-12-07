@@ -7,9 +7,18 @@ fn classify_windows_power_event(msg: u32, wparam: usize) -> Option<&'static str>
     }
 }
 
+#[cfg(any(target_os = "windows", test))]
+fn classify_windows_power_release(msg: u32, wparam: usize) -> Option<&'static str> {
+    match (msg, wparam) {
+        (0x02B1, 8) => Some("session_lock"),
+        (0x0218, 7 | 18) => Some("system_suspend"),
+        _ => None,
+    }
+}
+
 #[cfg(target_os = "windows")]
 mod windows {
-    use super::classify_windows_power_event;
+    use super::{classify_windows_power_event, classify_windows_power_release};
     use std::{cell::OnceCell, io, ptr, sync::mpsc, thread};
     use tauri::{AppHandle, Emitter, Manager};
     use windows_sys::Win32::{
@@ -41,6 +50,13 @@ mod windows {
                 }
             });
             return 1;
+        }
+        if let Some(reason) = classify_windows_power_release(msg, wp) {
+            APP.with(|slot| {
+                if let Some(app) = slot.get() {
+                    let _ = app.emit("desktop://mute-guard-released", serde_json::json!({ "reason": reason }));
+                }
+            });
         }
         if msg == WM_CLOSE {
             PostQuitMessage(0);
@@ -160,6 +176,14 @@ pub fn start_power_monitor(_: &tauri::AppHandle) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::classify_windows_power_event as classify;
+    #[test]
+    fn unlock_and_resume_release_only_the_matching_guard() {
+        use super::classify_windows_power_release as release;
+        assert_eq!(release(0x02B1, 8), Some("session_lock"));
+        for reason in [7, 18] { assert_eq!(release(0x0218, reason), Some("system_suspend")); }
+        for (msg, reason) in [(0x02B1, 7), (0x0218, 4), (0x0010, 8)] { assert_eq!(release(msg, reason), None); }
+    }
+
     #[test]
     fn only_lock_and_suspend_request_microphone_mute() {
         assert_eq!(classify(0x02B1, 7), Some("session_lock"));

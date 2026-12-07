@@ -21,16 +21,19 @@
 ### Rust 后端 (`src-tauri/src/`)
 | 路径 | 核心职责 |
 | --- | --- |
-| `lib.rs` | Tauri 入口、`AppState` 管理、15 个 `cmd_*` IPC 命令注册与条件插件初始化 |
+| `lib.rs` | Tauri 入口、`AppState` 管理、`generate_handler!` IPC 命令注册与条件插件初始化 |
+| `commands/{rooms,media,settings,friends}.rs` | 房间与交接、媒体、设置及好友 IPC 入口 |
 | `network/mod.rs` | 网卡枚举与 Radmin VPN 识别（`#[cfg(target_os = "windows")]` 隔离）、`extract_ipv4_prefix_len`（仅匹配 `1..=31` 网络前缀）、IPv4 子网判定、`lv2:`（49B / 70 字符 + CRC-16）与 `lv1:` 邀请码编解码 |
 | `security/mod.rs` | `CertMode`（`Ephemeral` / `PersistentDevice`）、`rcgen` + `rustls` TLS 1.3 服务端/客户端配置与 `PinnedFingerprintVerifier`（256-bit SHA-256 指纹固定） |
 | `storage/mod.rs` | `ChannelMode`、`CertModeSetting`、`AppSettings`、`StorageBackend` trait、`JsonFileStorage`（原子写入 `temp + rename` 与监控 JSONL 追加） |
+| `storage/{avatar,friends,sounds}.rs` | 头像、好友资料与提示音的校验和存储 |
+| `desktop/audio_capture/{mod,targets,wasapi}.rs` | 捕获线程管理、窗口进程树枚举与 WASAPI 采集 |
 | `desktop/mod.rs` | 全局静音快捷键管理器（`ShortcutManager`），注册失败时自动回滚至旧快捷键；非移动端 `cfg` 隔离 |
 | `room/mod.rs` | `RoomManager` 门面，管理 Host/Client 生命周期、Session 代次与外部事件转发 |
 | `room/protocol.rs` | 协议常量（`PROTOCOL_VERSION=1`、`CAPABILITIES`、`MAX_ROOM_MEMBERS=10`、`AUTH_TIMEOUT=5s`、`MAX_WS_MESSAGE_BYTES=128KiB`）、`SignalEnvelope`、事件数据结构与 `emit_*` 辅助函数 |
 | `room/auth.rs` | `RoomAuthenticator`（纯内存 16B `OsRng` 盐 + Argon2id、`spawn_blocking`、`Semaphore(2)` 并发保护）与 `IpRateLimiter`（2 次免费后 `2s→4s→8s→16s→32s→60s` 退避） |
-| `room/host.rs` | WSS 服务端、`HostRuntime`、5 步严格握手顺序（子网准入 → 限流 → `channel_id` → Argon2id → `try_register_peer`）、`from` 权威覆写、5s/15s 心跳巡检、`mesh_health` 孤岛检测 |
-| `room/client.rs` | WSS 客户端握手（`auth_hello` -> `auth_ok` / `auth_err`）、`rtc_signal` / `profile_update` / `voice_state` / `mesh_health` 转发与心跳 |
+| `room/host/{mod,lifecycle,handshake,session,snapshot,outbox}.rs` | WSS 服务端、`HostRuntime`、5 步严格握手顺序（子网准入 → 限流 → `channel_id` → Argon2id → `try_register_peer`）、`from` 权威覆写、5s/15s 心跳巡检、`mesh_health` 孤岛检测 |
+| `room/client/{mod,handshake,session}.rs` | WSS 客户端握手（`auth_hello` -> `auth_ok` / `auth_err`）、`rtc_signal` / `profile_update` / `voice_state` / `mesh_health` 转发与心跳 |
 
 ### 前端 (`src/`)
 | 路径 | 核心职责 |
@@ -44,9 +47,15 @@
 | `voice/audioPipeline.ts` | `InputAudioPipeline`（增益/波形采样）、3A 约束构建、`mungeOpusLowLatencySdp` |
 | `voice/peerSession.ts` | 单对端 `PeerSession`（Perfect Negotiation、Pair-local 代次、Trickle ICE 缓冲、Opus 单次 Munge、`playoutDelayHint`、`setSinkId`、输出暂停/恢复） |
 | `voice/voiceEngine.ts` | 多人全互联 Mesh 管理器（`Map<peerId, PeerSession>`）、`replaceTrack` 热切换、拔麦/拔输出设备保护、聚合波形与 `getStats()` |
+| `voice/{voiceDevices,voicePlayback,sharePlayback,outputRoute}.ts` | 设备热切换、人声及共享音轨的独立播放和输出路由 |
+| `voice/{peerStats,voiceStats}.ts` | 单对端与 Mesh 汇总统计 |
 | `voice/mediaPath.ts` | 纯函数 `evaluateMediaPath` 五态媒体路径判定（`idle` / `connecting` / `verified_radmin` / `unverified` / `network_changed`） |
 | `voice/useVoice.ts` | React 语音 Hook，串联 `VoiceEngine`、设备热插拔弹窗状态与统计轮询 |
-| `ui/` | 正式 Rinco 三页面工作台：`RincoApp.tsx`、`theme.ts`、`Icons.tsx`、`WaveformChart.tsx`、`layout/Sidebar.tsx`、`home/{QuickCallView.tsx, DormantChannelView.tsx}`、`room/{VoiceRoomView.tsx, VoiceDock.tsx}`、`diagnostics/DiagnosticsView.tsx`、`modals/{SettingsModal.tsx, CreateChannelModal.tsx, OutputDeviceLostModal.tsx}` |
+| `ui/{RincoApp.tsx,useAppAudio.ts,useLocalChannels.ts}` | 顶层路由、音频装配、本地频道持久化与导航 |
+| `ui/layout/{Sidebar,AppBanners}.tsx`、`ui/modals/AppModals.tsx` | 侧栏、全局告警与弹窗编排 |
+| `ui/home/`、`ui/friends/` | 快速通话、固定频道工作台、休眠频道和好友页 |
+| `ui/room/{VoiceRoomView,VoiceRoomHeader,MemberCard,VoiceDock,AudioSharePanel}.tsx` | 通话页、顶栏、成员卡片、设备及音频共享控件 |
+| `ui/modals/Settings*Tab.tsx`、`ui/diagnostics/{DiagnosticsView,DiagnosticsInspector}.tsx` | 音频、外观及网络设置，诊断与成员报告 |
 
 ---
 

@@ -531,3 +531,36 @@ async fn authenticated_chat_reaches_host_sender_and_other_member() {
     bob.shutdown().await;
     host.shutdown().await;
 }
+
+#[tokio::test]
+async fn stopping_during_promotion_discards_the_candidate_listener() {
+    let (a, b) = (mock_app(), mock_app());
+    let old = host(a.handle()).await;
+    let original = manage_host(&old).await;
+    let manager = RoomManager::new(super::super::test_store(b.handle()));
+    let mut target_events = events(b.handle());
+    let member = manager.join_room(b.handle().clone(), old.invite_code.clone(), "B".into(), None).await.unwrap();
+    let id = original.request_handover(a.handle().clone(), member.local_peer_id, true).await.unwrap();
+    next(&mut target_events, "incoming_request").await;
+    // Withhold the old host's receipt to exercise cancellation of a prepared candidate.
+    old.state.write().await.pending_handover = None;
+    let reservation = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = reservation.local_addr().unwrap();
+    drop(reservation);
+    let promoting = manager.accept_handover(b.handle().clone(), id, "127.0.0.1".into(),
+        addr.port(), CertMode::Ephemeral, old.mode, old.channel_id.clone(), 4, "B".into(), None, true);
+    let cancel = async {
+        while tokio::net::TcpStream::connect(addr).await.is_err() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        manager.stop_session(b.handle()).await.unwrap();
+    };
+    let (result, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(promoting, cancel)
+    }).await.expect("cancellation must not wait for the host receipt timeout");
+    assert_eq!(result.unwrap_err(), "Room changed");
+    assert!(matches!(manager.active_session().await, ActiveSession::Idle));
+    assert!(tokio::net::TcpStream::connect(addr).await.is_err());
+    assert!(!old.state.read().await.transferring);
+    old.shutdown().await;
+}

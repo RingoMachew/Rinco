@@ -664,6 +664,17 @@ test("evaluateMediaPath classifies idle, connecting, verified_radmin, unverified
   };
 
   const verifiedRes = evaluateMediaPath(activeRoom, radminStats, adapters, okNet);
+  const lanPeer = { ...radminStats.peerStats[0], peerId: "lan",
+    selectedCandidatePair: { ...radminStats.peerStats[0].selectedCandidatePair!, localAddress: "192.168.1.1:50000" } };
+  assert.equal(evaluateMediaPath(activeRoom, { ...radminStats, peerStats: [...radminStats.peerStats, lanPeer] },
+    adapters, okNet).status, "unverified");
+  assert.equal(evaluateMediaPath(activeRoom, radminStats, adapters.map(a => ({...a, is_up: false})),
+    okNet).status, "unverified");
+  const pending = { ...connectingStats.peerStats[0], peerId: "waiting" };
+  assert.equal(evaluateMediaPath(activeRoom, { ...radminStats, peerStats: [lanPeer, pending] },
+    adapters, okNet).status, "unverified");
+  assert.equal(evaluateMediaPath(activeRoom, { ...radminStats, peerStats: [...radminStats.peerStats, pending] },
+    adapters, okNet).status, "connecting");
   const alternative = evaluateMediaPath(activeRoom, radminStats,
     adapters.map(a => ({ ...a, is_radmin: false, vpn_name: "ZeroTier" })), okNet);
   assert.equal(alternative.label, "ZeroTier Verified");

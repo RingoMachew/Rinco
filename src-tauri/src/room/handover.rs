@@ -333,25 +333,35 @@ impl RoomManager {
         password: Option<String>,
         strict: bool,
     ) -> Result<super::RoomStateSnapshot, String> {
-        let ActiveSession::Peer(peer) = self.active_session().await else {
-            return Err("No pending request".into());
+        let (peer, request, epoch) = {
+            let session = self.session.lock().await;
+            let ActiveSession::Peer(peer) = &*session else { return Err("No pending request".into()); };
+            let request = peer.take_request(&id)?;
+            (peer.clone(), request, self.advance_epoch())
         };
-        let request = peer.take_request(&id)?;
+        let mut cancelled = epoch.clone();
         let promotion: Result<super::RoomStateSnapshot, String> = async {
-            if channel_id != request.channel_id || mode != request.mode || max_members != request.max_members {
-                return Err("Room parameters changed".into());
-            }
-            let (name, show_member_count, channel_picture) = {
-                let snap = peer.state.read().await;
-                (snap.channel_name.clone(), Some(snap.show_member_count), snap.channel_avatar_hash.clone())
+            let prepare = async {
+                if channel_id != request.channel_id || mode != request.mode || max_members != request.max_members {
+                    return Err("Room parameters changed".into());
+                }
+                let (name, show_member_count, channel_picture) = {
+                    let snap = peer.state.read().await;
+                    (snap.channel_name.clone(), Some(snap.show_member_count), snap.channel_avatar_hash.clone())
+                };
+                if mode == ChannelMode::Persistent {
+                    peer.prepare_channel_picture(self.storage.clone(), channel_id.clone(), channel_picture).await?;
+                }
+                let channel = super::host::HostChannel { id: Some(channel_id), name, promoting: true, show_member_count, audio_share: request.audio_share_policy };
+                super::host::prepare_host_runtime(app.clone(), self.storage.clone(), bind_ip, port, cert_mode,
+                    mode, max_members, nickname, password, strict, channel).await
             };
-            if mode == ChannelMode::Persistent {
-                peer.prepare_channel_picture(self.storage.clone(), channel_id.clone(), channel_picture).await?;
-            }
-            let channel = super::host::HostChannel { id: Some(channel_id), name, promoting: true, show_member_count, audio_share: request.audio_share_policy };
-            let (host, _) = super::host::start_host_runtime(app.clone(), self.storage.clone(), bind_ip, port, cert_mode,
-                mode, max_members, nickname, password, strict, channel).await?;
-            let result = async {
+            let (host, _) = tokio::select! {
+                biased;
+                _ = cancelled.changed() => return Err("Room changed".into()),
+                result = prepare => result?,
+            };
+            let confirm = async {
                 if peer.state.read().await.fingerprint.as_ref() == Some(&host.fingerprint) { return Err("The new host needs a different TLS identity".into()); }
                 let mut receipt = peer.committed.subscribe();
                 peer.send_envelope(SignalEnvelope::new("handover_ready",json!({"handover_id":id,"invite_code":host.invite_code,
@@ -366,20 +376,41 @@ impl RoomManager {
                 } else {
                     tokio::time::sleep(Duration::from_millis(150)).await;
                 }
-                let mut session = self.session.lock().await;
-                if !matches!(&*session, ActiveSession::Peer(old) if Arc::ptr_eq(old, &peer)) { return Err("Room changed".into()); }
-                *session = ActiveSession::Host(host.clone());
+                // Queueing is synchronous. Ownership and the receipt share one commit point.
+                let flushed = {
+                    let mut session = self.session.lock().await;
+                    if epoch.has_changed().unwrap_or(true) ||
+                        !matches!(&*session, ActiveSession::Peer(old) if Arc::ptr_eq(old, &peer)) {
+                        return Err("Room changed".into());
+                    }
+                    let flushed = if request.activation_receipt {
+                        Some(peer.queue_activation(&id, epoch.clone())?)
+                    } else { None };
+                    *session = ActiveSession::Host(host.clone());
+                    flushed
+                };
+                if let Some(mut flushed) = flushed {
+                    tokio::time::timeout(Duration::from_secs(2), flushed.wait_for(|value| value == &id)).await
+                        .map_err(|_| "Unable to flush transfer confirmation")?.map_err(|_| "Host disconnected")?;
+                }
                 Ok(())
-            }.await;
-            if let Err(err) = result { host.shutdown().await; return Err(err); }
-            let flushed = if request.activation_receipt { peer.confirm_activation(&id).await } else { Ok(()) };
-            if let Err(reason) = flushed {
-                // Restore the original session only if the user is still in this room.
-                let mut session = self.session.lock().await;
-                let restored = matches!(&*session, ActiveSession::Host(current) if Arc::ptr_eq(current, &host));
-                if restored { *session = ActiveSession::Peer(peer.clone()); }
-                drop(session);
-                if !restored { peer.shutdown().await; }
+            };
+            let result = tokio::select! {
+                biased;
+                _ = cancelled.changed() => Err("Room changed".into()),
+                result = confirm => result,
+            };
+            if let Err(reason) = result {
+                let superseded = {
+                    let mut session = self.session.lock().await;
+                    let superseded = epoch.has_changed().unwrap_or(true);
+                    if !superseded && matches!(&*session, ActiveSession::Host(current) if Arc::ptr_eq(current, &host)) {
+                        *session = ActiveSession::Peer(peer.clone());
+                        self.advance_epoch(); // Fence a late write after a flush timeout.
+                    }
+                    superseded
+                };
+                if superseded { peer.shutdown().await; }
                 host.shutdown().await;
                 return Err(reason);
             }
@@ -390,12 +421,12 @@ impl RoomManager {
                 return Err("Room changed during transfer".into());
             }
             super::emit_state(&app,&snapshot);
-            drop(session);
             host.activated.send_replace(true);
             HandoverEvent::Completed { handover_id: id.clone() }.emit(&app);
             Ok(snapshot)
         }.await;
         if let Err(ref reason) = promotion {
+            if epoch.has_changed().unwrap_or(true) && !matches!(self.active_session().await, ActiveSession::Peer(current) if Arc::ptr_eq(&current, &peer)) { return promotion; }
             let _ = peer.send_envelope(SignalEnvelope::new(
                 "handover_reject",
                 json!({"handover_id":id,"reason":"Unable to start or confirm the new host"}),

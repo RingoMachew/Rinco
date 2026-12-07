@@ -157,4 +157,4 @@
 
 - `room://handover` 携带 `handover_id` 和 `status`，状态包括 `incoming_request`、`migrating`、`rejected`、`timeout`、`failed`、`completed`。迁移事件还携带新邀请码、`from_host_instance_id` 和 `stay_as_peer`。
 - `room://member-report` 发往房主前端，字段为 `id, ts, host_instance_id, from_peer_id, from_nickname, note, metrics`。诊断页仅保留当前房主实例最近 100 条。
-- `desktop://force-mute` 的 `reason` 为 `session_lock` 或 `system_suspend`。解锁和恢复不会触发开麦。
+- `desktop://force-mute` 的 `reason` 为 `session_lock` 或 `system_suspend`。解锁和恢复时，`desktop://mute-guard-released` 携带相同的 `reason`，分别解除锁屏或休眠保护。全部保护解除后，房内仍须显式开麦，空闲时下次入房使用 `default_unmuted_on_join`。

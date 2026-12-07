@@ -5,7 +5,7 @@ import { useI18n, type TranslationKey } from "../../i18n";
 import { toFriendlyError } from "../../session/errorTranslator";
 import { useState } from "react";
 import { IconEye, IconEyeOff, IconHash, IconLock, IconRadio, IconRefresh } from "../Icons";
-import type { LocalChannelItem } from "../layout/Sidebar";
+import type { LocalChannelItem } from "../../session/types";
 
 interface DormantChannelViewProps {
   channelPicture?: string;
@@ -30,6 +30,8 @@ export function DormantChannelView({
   const [password, setPassword] = useState(initialPassword);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [startWithoutPassword, setStartWithoutPassword] = useState(false);
+  const needsPasswordChoice = channel.passwordProtected !== false && !password.trim();
   const [showPwd, setShowPwd] = useState(false);
   const [probing, setProbing] = useState(false);
   const [probeNote, setProbeNote] = useState<TranslationKey>("noActiveHost");
@@ -99,7 +101,10 @@ export function DormantChannelView({
               type={showPwd ? "text" : "password"}
               maxLength={64}
               value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              onChange={e => {
+                setPassword(e.target.value);
+                if (e.target.value) setStartWithoutPassword(false);
+              }}
               placeholder={t("channelPasswordOptional")}
               className="w-full pl-9 pr-9 py-2 rounded-lg bg-elevated border border-border-subtle text-[13px] text-fg placeholder:text-fg-muted focus:outline-none focus:border-accent"
             />
@@ -113,10 +118,14 @@ export function DormantChannelView({
             </button>
           </div>
 
+          {needsPasswordChoice && <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={startWithoutPassword} onChange={e => setStartWithoutPassword(e.target.checked)} />
+            {t("startWithoutPassword")}
+          </label>}
           <div className="flex items-center gap-2.5">
             <button
               type="button"
-              disabled={busy || probing}
+              disabled={busy || probing || (needsPasswordChoice && !startWithoutPassword)}
               onClick={() => void onStartAsHost(channel, password).catch(() => {}) }
               className="flex-1 py-2 px-4 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-accent-on text-[13px] font-medium transition-colors"
             >

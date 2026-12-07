@@ -12,15 +12,15 @@ mod friend_signaling;
 
 pub use protocol::*;
 
-use client::{join_room_with_store, PeerRuntime};
-use host::{start_host_runtime, HostRuntime};
+use client::PeerRuntime;
+use host::HostRuntime;
 use crate::security::CertMode;
 use crate::storage::ChannelMode;
 use serde_json::{json, Value};
 use crate::storage::JsonFileStorage;
 use std::sync::Arc;
 use tauri::AppHandle;
-use tokio::sync::Mutex;
+use tokio::sync::{watch, Mutex};
 
 #[derive(Clone)]
 enum ActiveSession {
@@ -32,12 +32,14 @@ enum ActiveSession {
 pub struct RoomManager {
     storage: Arc<JsonFileStorage>,
     session: Arc<Mutex<ActiveSession>>,
+    transition_epoch: watch::Sender<u64>,
 }
 
 impl RoomManager {
     pub fn new(storage: Arc<JsonFileStorage>) -> Self {
         Self {
             storage,
+            transition_epoch: watch::channel(0).0,
             session: Arc::new(Mutex::new(ActiveSession::Idle)),
         }
     }
@@ -56,9 +58,21 @@ impl RoomManager {
     }
 
     pub async fn stop_session<R: tauri::Runtime>(&self, app: &AppHandle<R>) -> Result<(), String> {
-        let mut guard = self.session.lock().await;
-        let previous = std::mem::replace(&mut *guard, ActiveSession::Idle);
-        drop(guard);
+        self.begin_transition(app).await?;
+        Ok(())
+    }
+
+    // Epoch changes and taking/installing the session share the same short critical section.
+    fn advance_epoch(&self) -> watch::Receiver<u64> {
+        self.transition_epoch.send_modify(|epoch| *epoch += 1);
+        self.transition_epoch.subscribe()
+    }
+
+    pub(crate) async fn begin_transition<R: tauri::Runtime>(&self, app: &AppHandle<R>) -> Result<watch::Receiver<u64>, String> {
+        let (epoch, previous) = {
+            let mut session = self.session.lock().await;
+            (self.advance_epoch(), std::mem::replace(&mut *session, ActiveSession::Idle))
+        };
         match previous {
             ActiveSession::Idle => {}
             ActiveSession::Host(host) => {
@@ -70,6 +84,8 @@ impl RoomManager {
                 emit_log(app, "info", "room", "已断开与房主的 WSS 连接");
             }
         }
+        let _session = self.session.lock().await;
+        if epoch.has_changed().unwrap_or(true) { return Err("Room changed".into()); }
         emit_network_status(app, true, "idle", "");
         emit_state(
             app,
@@ -96,7 +112,7 @@ impl RoomManager {
                 last_rtt_ms: None,
             },
         );
-        Ok(())
+        Ok(epoch)
     }
 
     pub async fn start_host<R: tauri::Runtime>(
@@ -114,9 +130,29 @@ impl RoomManager {
         channel_name: Option<String>,
         show_member_count: Option<bool>,
     ) -> Result<RoomStateSnapshot, String> {
-        self.stop_session(&app).await?;
-        let (runtime, snap) = start_host_runtime(
-            app,
+        let epoch = self.begin_transition(&app).await?;
+        self.start_host_at(epoch, app, bind_ip, port, cert_mode, channel_mode, max_members,
+            nickname, password, strict_subnet_only, channel_id, channel_name, show_member_count).await
+    }
+
+    pub(crate) async fn start_host_at<R: tauri::Runtime>(
+        &self,
+        mut epoch: watch::Receiver<u64>,
+        app: AppHandle<R>,
+        bind_ip: String,
+        port: u16,
+        cert_mode: CertMode,
+        channel_mode: ChannelMode,
+        max_members: usize,
+        nickname: String,
+        password: Option<String>,
+        strict_subnet_only: bool,
+        channel_id: Option<String>,
+        channel_name: Option<String>,
+        show_member_count: Option<bool>,
+    ) -> Result<RoomStateSnapshot, String> {
+        let prepare = host::prepare_host_runtime(
+            app.clone(),
             self.storage.clone(),
             bind_ip,
             port,
@@ -127,22 +163,58 @@ impl RoomManager {
             password,
             strict_subnet_only,
             host::HostChannel { id: channel_id, name: channel_name, promoting: false, audio_share: Default::default(), show_member_count },
-        )
-        .await?;
-        *self.session.lock().await = ActiveSession::Host(runtime);
+        );
+        let (runtime, snap) = tokio::select! {
+            biased;
+            _ = epoch.changed() => return Err("Room changed".into()),
+            result = prepare => result?,
+        };
+        let mut session = self.session.lock().await;
+        if epoch.has_changed().unwrap_or(true) {
+            drop(session);
+            runtime.shutdown().await;
+            return Err("Room changed".into());
+        }
+        *session = ActiveSession::Host(runtime.clone());
+        emit_state(&app, &snap);
+        runtime.activated.send_replace(true);
         Ok(snap)
     }
 
-    pub async fn join_room(
+    pub async fn join_room<R: tauri::Runtime>(
         &self,
-        app: AppHandle,
+        app: AppHandle<R>,
         invite_code: String,
         nickname: String,
         password: Option<String>,
     ) -> Result<RoomStateSnapshot, String> {
-        self.stop_session(&app).await?;
-        let (runtime, snap) = join_room_with_store(app, Some(self.storage.clone()), invite_code, nickname, password).await?;
-        *self.session.lock().await = ActiveSession::Peer(runtime);
+        let epoch = self.begin_transition(&app).await?;
+        self.join_room_at(epoch, app, invite_code, nickname, password).await
+    }
+
+    pub(crate) async fn join_room_at<R: tauri::Runtime>(
+        &self,
+        mut epoch: watch::Receiver<u64>,
+        app: AppHandle<R>,
+        invite_code: String,
+        nickname: String,
+        password: Option<String>,
+    ) -> Result<RoomStateSnapshot, String> {
+        let prepare = client::prepare_peer(app.clone(), Some(self.storage.clone()), invite_code, nickname, password);
+        let (runtime, snap, activate) = tokio::select! {
+            biased;
+            _ = epoch.changed() => return Err("Room changed".into()),
+            result = prepare => result?,
+        };
+        let mut session = self.session.lock().await;
+        if epoch.has_changed().unwrap_or(true) {
+            drop(session);
+            runtime.shutdown().await;
+            return Err("Room changed".into());
+        }
+        *session = ActiveSession::Peer(runtime);
+        emit_state(&app, &snap);
+        activate.send_replace(true);
         Ok(snap)
     }
 
@@ -276,6 +348,38 @@ impl RoomManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn stop_cancels_pending_handshakes_and_leaves_no_session() {
+        use crate::network::{encode_invite, InvitePayload};
+        use tokio::io::AsyncReadExt;
+        use tokio::time::{timeout, Duration};
+        let app = tauri::test::mock_app();
+        let manager = Arc::new(RoomManager::new(test_store(app.handle())));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let code = encode_invite(&InvitePayload { v: 2, mode: ChannelMode::Ephemeral,
+            host: "127.0.0.1".into(), port: listener.local_addr().unwrap().port(),
+            channel_id: "ch_0123456789abcdef".into(), fp: "ab".repeat(32) }).unwrap();
+        let join = || {
+            let (manager, handle, code) = (manager.clone(), app.handle().clone(), code.clone());
+            tokio::spawn(async move { manager.join_room(handle, code, "test".into(), None).await })
+        };
+        let first = join();
+        let (mut socket_a, _) = timeout(Duration::from_secs(5), listener.accept()).await.unwrap().unwrap();
+        let second = join();
+        let (mut socket_b, _) = timeout(Duration::from_secs(5), listener.accept()).await.unwrap().unwrap();
+        timeout(Duration::from_secs(2), async {
+            manager.stop_session(app.handle()).await.unwrap();
+            for task in [first, second] {
+                assert_eq!(task.await.unwrap().unwrap_err(), "Room changed");
+            }
+            for socket in [&mut socket_a, &mut socket_b] {
+                let mut hello = Vec::new();
+                socket.read_to_end(&mut hello).await.unwrap();
+            }
+        }).await.expect("stop must not wait for the TLS handshake timeout");
+        assert!(matches!(manager.active_session().await, ActiveSession::Idle));
+    }
 
     #[test]
     fn signal_envelope_matches_v1_schema() {

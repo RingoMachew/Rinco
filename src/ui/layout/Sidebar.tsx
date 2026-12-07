@@ -2,7 +2,7 @@ import { channelDot, dotColor } from "./channelDot";
 import { AvatarImage } from "../AvatarImage";
 import { useI18n } from "../../i18n";
 import { useEffect, useState } from "react";
-import type { NetworkAdapterInfo, FriendRecord, RoomStateSnapshot } from "../../session/types";
+import type { LocalChannelItem, NetworkAdapterInfo, FriendRecord, RoomStateSnapshot } from "../../session/types";
 import {
   IconActivity,
   IconBolt,
@@ -20,18 +20,6 @@ export type ActiveNavView =
   | { kind: "quick-call" }
   | { kind: "channel"; channelId: string }
   | { kind: "diagnostics" };
-
-export interface LocalChannelItem {
-  channelId: string;
-  name: string;
-  lastHostIp: string;
-  lastPort: number;
-  listenPort?: number;
-  maxMembers?: number;
-  showMemberCount?: boolean;
-  passwordProtected?: boolean;
-  inviteCode?: string;
-}
 
 interface SidebarProps {
   friendRequestCount: number;

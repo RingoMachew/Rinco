@@ -26,9 +26,12 @@ export function mount(t, read, ipc = () => []) {
 
 export const event = (name, payload) => act(async () => { await emit(name, payload); });
 
+const renderedChildren = new WeakMap();
+
 export function findProps(node, predicate) {
   if (!isValidElement(node)) return;
   if (predicate(node.props)) return node.props;
+  if (renderedChildren.has(node.props)) return findProps(renderedChildren.get(node.props), predicate);
   return Children.toArray(node.props.children).map(child => findProps(child, predicate)).find(Boolean);
 }
 
@@ -47,12 +50,24 @@ export async function mountApp(t, ipc = () => [], renderScreens, stressConfig = 
   const calls = [], tracks = [], connections = [];
   let tree, dialog;
   function Form(props) { dialog = Modal(props); return null; }
+  function Layout({node}) {
+    const content = node.type(node.props);
+    renderedChildren.set(node.props, content);
+    if (renderScreens) return renderScreens(content);
+    const form = findProps(content, p => typeof p.onRequest === "function");
+    return form && createElement(Form, form);
+  }
+  function layouts(node) {
+    if (!isValidElement(node)) return [];
+    if (["AppBanners", "AppModals"].includes(node.type.name)) {
+      return [createElement(Layout, { key: node.type.name, node })];
+    }
+    return Children.toArray(node.props.children).flatMap(layouts);
+  }
   const render = mount(t, () => {
     tree = App();
-    if (renderScreens) return createElement(tree.type, { language: tree.props.language }, renderScreens(tree));
-    const props = findProps(tree, p => typeof p.onRequest === "function");
     dialog = null;
-    return props && createElement(Form, props);
+    return createElement(tree.type, { language: tree.props.language }, layouts(tree), renderScreens?.(tree));
   }, (cmd, args) => {
     calls.push({ cmd, args });
     if (cmd === "cmd_request_handover") return "transfer";
@@ -92,13 +107,16 @@ export async function mountScreens(t, names, ipc) {
   function inspect(node) {
     if (Array.isArray(node)) return node.flatMap(inspect);
     if (!isValidElement(node)) return [];
-    if (names.includes(node.type.name)) {
+    const children = ["MemberCard", "VoiceRoomHeader", "SettingsAppearanceTab", "SettingsAudioTab",
+      "SettingsNetworkTab", "DiagnosticsInspector"];
+    if (names.includes(node.type.name) || children.includes(node.type.name)) {
       return [createElement(Screen, {key: node.type.name + (node.key ?? ""), node})];
     }
     return Children.toArray(node.props.children).flatMap(inspect);
   }
   function Screen({node}) {
     const content = node.type(node.props);
+    renderedChildren.set(node.props, content);
     screens.set(node.type.name, createElement("div", null, content));
     return inspect(content);
   }

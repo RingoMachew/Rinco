@@ -1,6 +1,6 @@
 use argon2::Argon2;
 use rand_core::{OsRng, RngCore};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
@@ -150,6 +150,15 @@ struct IpFailureEntry {
 /// Uses a short synchronous `std::sync::Mutex` that is never held across `.await` or Argon2id.
 pub struct IpRateLimiter {
     entries: StdMutex<HashMap<IpAddr, IpFailureEntry>>,
+    verifying: StdMutex<HashSet<IpAddr>>,
+}
+
+pub struct IpAttempt<'a>(&'a IpRateLimiter, IpAddr);
+
+impl Drop for IpAttempt<'_> {
+    fn drop(&mut self) {
+        self.0.verifying.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.1);
+    }
 }
 
 impl Default for IpRateLimiter {
@@ -162,7 +171,17 @@ impl IpRateLimiter {
     pub fn new() -> Self {
         Self {
             entries: StdMutex::new(HashMap::new()),
+            verifying: StdMutex::new(HashSet::new()),
         }
+    }
+
+    pub fn begin_attempt(&self, ip: IpAddr) -> Result<IpAttempt<'_>, u64> {
+        if !self.verifying.lock().unwrap_or_else(|e| e.into_inner()).insert(ip) {
+            return Err(1);
+        }
+        let attempt = IpAttempt(self, ip);
+        self.check(ip)?;
+        Ok(attempt)
     }
 
     /// Checks whether `ip` is currently rate-limited.
@@ -237,6 +256,18 @@ impl IpRateLimiter {
 mod tests {
     use super::*;
     use std::net::Ipv4Addr;
+
+    #[test]
+    fn concurrent_attempts_are_isolated_by_source() {
+        let limiter = IpRateLimiter::new();
+        let first = IpAddr::from([127, 0, 0, 1]);
+        let second = IpAddr::from([127, 0, 0, 2]);
+        let pending = limiter.begin_attempt(first).unwrap();
+        assert!(limiter.begin_attempt(first).is_err());
+        assert!(limiter.begin_attempt(second).is_ok());
+        drop(pending);
+        assert!(limiter.begin_attempt(first).is_ok());
+    }
 
     #[tokio::test]
     async fn passwordless_room_allows_empty_password() {

@@ -1,3 +1,4 @@
+import { bindPlaybackRoute } from "./outputRoute.ts";
 import type { PeerSessionHost } from "./peerSession.ts";
 
 /** A separate Web Audio destination keeps share gain and sink routing off the voice analyser. */
@@ -29,15 +30,17 @@ export class SharePlayback {
     this.gain.connect(destination);
     this.audio.srcObject = destination.stream;
     this.applyGain();
-    await this.setSink(this.host.getOutputDeviceId());
-    if (!this.closed && !this.host.isOutputPausedByDeviceLoss()) await this.resume();
+    const routed = await bindPlaybackRoute(this.host, id => this.setSink(id),
+      () => this.pause(), () => this.closed);
+    if (routed) await this.resume();
   }
 
   applyGain() {
     if (this.gain) this.gain.gain.value = this.effectiveGain();
   }
   async setSink(id: string | null) {
-    await this.audio.setSinkId?.(id ?? "");
+    if (this.audio.setSinkId) await this.audio.setSinkId(id ?? "");
+    else if (id) throw new Error("Output device selection unavailable");
   }
   pause() {
     if (this.gain) this.gain.gain.value = 0;

@@ -156,8 +156,13 @@ export function useVoice(
   inputDeviceIdRef.current = inputDeviceId;
 
   const lastMeshReportRef = useRef<string>("");
+  const privacyMute = useRef(false);
+  const powerGuards = useRef(new Set<string>());
   const resumeVoiceAt = useRef("");
   const pausedForHost = roomState.active ? "" : migrationHost;
+
+  const inCallRef = useRef(false);
+  inCallRef.current = roomState.active || Boolean(pausedForHost);
 
   // Apply configured initial mute state when entering a room; force safe mute on leave
   useEffect(() => {
@@ -174,13 +179,14 @@ export function useVoice(
       const resume = resumeVoiceAt.current === roomState.host_instance_id && !!resumeVoiceAt.current;
       resumeVoiceAt.current = "";
       if (resume) return;
-      const initialMuted = !defaultUnmutedRef.current;
+      const initialMuted = privacyMute.current || !defaultUnmutedRef.current;
       engine.setMuted(initialMuted);
       setMuted(initialMuted);
       engine.setDeafened(deafenNextJoin.current);
       setDeafened(deafenNextJoin.current);
       deafenNextJoin.current = false;
     } else {
+      if (!powerGuards.current.size) privacyMute.current = false;
       resumeVoiceAt.current = "";
       engine.setMuted(true);
       setMuted(true);
@@ -195,12 +201,22 @@ export function useVoice(
     const subscription = listen<{ reason: string }>("desktop://force-mute", ({ payload }) => {
       if (payload.reason !== "session_lock" && payload.reason !== "system_suspend") return;
       const engine = engineRef.current!;
-      if (!autoMuteRef.current || engine.isMuted()) return;
+      if (!autoMuteRef.current) return;
+      powerGuards.current.add(payload.reason);
+      privacyMute.current = true;
+      if (engine.isMuted()) return;
       engine.setMuted(true);
       setMuted(true);
       onLog("info", "desktop", "Microphone auto-muted on system lock/sleep");
     });
-    return () => { void subscription.then(off => off()); };
+    const release = listen<{ reason: string }>("desktop://mute-guard-released", ({ payload }) => {
+      powerGuards.current.delete(payload.reason);
+      if (!powerGuards.current.size && !inCallRef.current) privacyMute.current = false;
+    });
+    return () => {
+      void subscription.then(off => off());
+      void release.then(off => off());
+    };
   }, [onLog]);
 
   useEffect(() => {
@@ -319,6 +335,8 @@ export function useVoice(
   const toggleMute = useCallback((fromShortcut = false) => {
     const engine = engineRef.current!;
     const next = !engine.isMuted();
+    if (!next && autoMuteRef.current && powerGuards.current.size > 0) return;
+    if (!next) privacyMute.current = false;
     engine.setMuted(next);
     setMuted(next);
     if (fromShortcut) {

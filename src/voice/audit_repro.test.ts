@@ -126,10 +126,10 @@ test("share playback uses a separate sink and gain regardless of track event ord
   await receive("music");
   const share = gains[before];
   assert.equal(share.value,0);
-  assert.equal(session.remoteAnalyser,null);
+  assert.equal(session.playback.remoteAnalyser,null);
   engine.setShareMembers(["b"],["b"]);
   await receive("mic");
-  const voice = gains[before+1], analyser = session.remoteAnalyser;
+  const voice = gains[before+1], analyser = session.playback.remoteAnalyser;
   assert.ok(analyser);
   engine.setOutputVolume(1.5);
   engine.setPeerVolume("b",0.5);
@@ -149,5 +149,66 @@ test("share playback uses a separate sink and gain regardless of track event ord
   assert.ok(sink.switches >= 4);
   engine.setShareMembers(["b"],[]);
   assert.deepEqual([voice.value,share.value],[0.75,0]);
-  assert.equal(session.remoteAnalyser,analyser);
+  assert.equal(session.playback.remoteAnalyser,analyser);
+});
+
+test("new voice track waits for the selected output before playing", async t => {
+  const { engine, sink } = fixture(t, async () => microphone().stream);
+  await engine.setOutputDevice("headset");
+  await engine.syncPeers("me", ["peer"], 1, null);
+  sink.failAt = sink.switches + 1;
+  const session = engine.sessions.get("peer");
+  await session.pc.ontrack({ streams: [], track: microphone().track });
+  const audio = session.playback.remoteAudio;
+  assert.equal(audio.autoplay, false);
+  assert.equal(audio.muted, true);
+  assert.equal(sink.playing.has(audio), false);
+  assert.equal(engine.isOutputPausedByDeviceLoss(), true);
+  await engine.resolveOutputDeviceLoss(null);
+  assert.equal(audio.muted, false);
+});
+
+test("a failed output switch restores all sinks or pauses every listener if rollback fails", async t => {
+  const {engine, sink} = fixture(t, async () => microphone().stream);
+  await engine.syncPeers("me", ["a", "b"], 1, null);
+  await engine.setOutputDevice("original");
+  const sessions = [...engine.sessions.values()];
+  const selected = new Map();
+  let failRollback = false;
+  for (const session of sessions) {
+    session.playback.remoteAudio.setSinkId = async id => {
+      if ((session === sessions[1] && id === "next") || (failRollback && id === "original")) throw Error("route lost");
+      selected.set(session, id);
+    };
+  }
+  await assert.rejects(engine.setOutputDevice("next"));
+  assert.deepEqual([...selected.values()], ["original", "original"]);
+  assert.equal(engine.isOutputPausedByDeviceLoss(), false);
+  failRollback = true;
+  await assert.rejects(engine.setOutputDevice("next"));
+  assert.equal(engine.isOutputPausedByDeviceLoss(), true);
+  assert.equal(sink.playing.size, 0);
+});
+
+test("an arriving voice track retries the latest sink and a failed share route pauses output", async t => {
+  const {engine, sink} = fixture(t, async () => microphone().stream);
+  await engine.syncPeers("me", ["peer"], 1, null);
+  await engine.setOutputDevice("old");
+  const {pc, playback} = engine.sessions.get("peer");
+  const attempted = [], old = Promise.withResolvers(), arrived = Promise.withResolvers();
+  playback.remoteAudio.setSinkId = async id => {
+    attempted.push(id);
+    if (id === "old") { arrived.resolve(); await old.promise; }
+  };
+  const receiving = pc.ontrack({streams:[], track:microphone().track});
+  await arrived.promise;
+  await engine.setOutputDevice("new");
+  old.reject(Error("old output unavailable"));
+  await receiving;
+  assert.deepEqual(attempted, ["old", "new", "new"]);
+  assert.equal(engine.isOutputPausedByDeviceLoss(), false);
+  pc.remoteDescription = {sdp:"m=audio 9 RTP/AVP 111\r\na=mid:mic\r\nm=audio 9 RTP/AVP 111\r\na=mid:share\r\n"};
+  sink.failAt = sink.switches + 1;
+  await pc.ontrack({streams:[],track:microphone().track,transceiver:{mid:"share"}});
+  assert.equal(engine.isOutputPausedByDeviceLoss(), true);
 });

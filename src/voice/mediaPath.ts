@@ -32,38 +32,6 @@ function extractIpFromAddress(addr: string): string {
   return trimmed;
 }
 
-function parseIpv4(ip: string): number | null {
-  const parts = ip.split(".");
-  if (parts.length !== 4) return null;
-  let num = 0;
-  for (const part of parts) {
-    if (!/^\d+$/.test(part)) return null;
-    const oct = Number(part);
-    if (oct < 0 || oct > 255) return null;
-    num = ((num << 8) | oct) >>> 0;
-  }
-  return num;
-}
-
-function isSameSubnet(a: string, b: string, prefixLen: number): boolean {
-  const numA = parseIpv4(a);
-  const numB = parseIpv4(b);
-  if (numA === null || numB === null) return false;
-  if (prefixLen <= 0) return true;
-  if (prefixLen >= 32) return numA === numB;
-  const mask = (~0 << (32 - prefixLen)) >>> 0;
-  return (numA & mask) === (numB & mask);
-}
-
-function matchAdapter(address: string, adapters: NetworkAdapterInfo[]): NetworkAdapterInfo | undefined {
-  const ip = extractIpFromAddress(address);
-  if (parseIpv4(ip) === null) return;
-  return adapters.find(a => a.ip === ip) ?? adapters.find(adapter => {
-    const prefix = adapter.prefix_len ?? (adapter.is_radmin ? 8 : 32);
-    return prefix > 0 && isSameSubnet(adapter.ip, ip, prefix);
-  });
-}
-
 export function evaluateMediaPath(
   roomState: RoomStateSnapshot,
   stats: VoiceStatsSnapshot,
@@ -72,7 +40,8 @@ export function evaluateMediaPath(
   language?: AppLanguage,
 ): MediaPathState {
   const t: Translator = (key, params) => translate(language ?? "zh-CN", key, params);
-  if (!roomState.active || stats.peerStats.length === 0) {
+  const members = roomState.peers.filter(p => p.peer_id !== roomState.local_peer_id);
+  if (!roomState.active || (members.length === 0 && stats.peerStats.length === 0)) {
     return {
       status: "idle",
       label: t("noActiveCall"),
@@ -88,13 +57,35 @@ export function evaluateMediaPath(
     };
   }
 
-  const virtualAdapters = adapters.filter(a => a.is_radmin || a.vpn_name);
+  const virtualAdapters = adapters.filter(a => a.is_up && (a.is_radmin || a.vpn_name));
 
   const pairs = stats.peerStats
     .map((p) => p.selectedCandidatePair)
     .filter((pair): pair is NonNullable<typeof pair> => pair !== null);
 
-  if (pairs.length === 0) {
+  const routes = pairs.map(pair => ({
+    pair, adapter: virtualAdapters.find(a => a.ip === extractIpFromAddress(pair.localAddress)),
+  }));
+  const unresolved = routes.find(route => !route.adapter);
+  if (unresolved) {
+    const primaryPair = unresolved.pair;
+    const hasOtherVpn = virtualAdapters.some(a => !a.is_radmin);
+    const pair = `${primaryPair.localAddress} -> ${primaryPair.remoteAddress}`;
+    const isMdnsHidden =
+      primaryPair.localAddress.includes(".local") ||
+      primaryPair.localAddress.includes("?") ||
+      primaryPair.remoteAddress.includes(".local") ||
+      primaryPair.remoteAddress.includes("?");
+
+    return {
+      status: "unverified",
+      label: t("pathUnverified"),
+      detail: t(isMdnsHidden ? "mdnsPathHint" : hasOtherVpn ? "noMatchingLocalVpnAdapterPair" : "noRadminMatch", { pair }),
+    };
+  }
+
+  if (pairs.length === 0 || pairs.length < stats.peerStats.length ||
+      members.some(p => !stats.peerStats.some(stat => stat.peerId === p.peer_id))) {
     return {
       status: "connecting",
       label: t("connecting"),
@@ -102,30 +93,11 @@ export function evaluateMediaPath(
     };
   }
 
-  for (const pair of pairs) {
-    const adapter = matchAdapter(pair.localAddress, virtualAdapters) ?? matchAdapter(pair.remoteAddress, virtualAdapters);
-    if (adapter) {
-      const vpnName = adapter.vpn_name ?? "Radmin";
-      return {
-        status: "verified_radmin",
-        label: translate(language ?? "en", "vpnVerified", { vpn: vpnName }),
-        detail: translate(language ?? "en", "directMediaViaVpnPair", { vpn: vpnName, pair: `${pair.localAddress} -> ${pair.remoteAddress}` }),
-      };
-    }
-  }
-
-  const primaryPair = pairs[0];
-  const hasOtherVpn = virtualAdapters.some(a => !a.is_radmin);
-  const pair = `${primaryPair.localAddress} -> ${primaryPair.remoteAddress}`;
-  const isMdnsHidden =
-    primaryPair.localAddress.includes(".local") ||
-    primaryPair.localAddress.includes("?") ||
-    primaryPair.remoteAddress.includes(".local") ||
-    primaryPair.remoteAddress.includes("?");
-
+  const vpn = [...new Set(routes.map(({ adapter }) => adapter?.vpn_name ?? "Radmin"))].join(", ");
+  const detail = routes.map(({ pair }) => `${pair.localAddress} -> ${pair.remoteAddress}`).join(", ");
   return {
-    status: "unverified",
-    label: t("pathUnverified"),
-    detail: t(isMdnsHidden ? "mdnsPathHint" : hasOtherVpn ? "noMatchingLocalVpnAdapterPair" : "noRadminMatch", { pair }),
+    status: "verified_radmin",
+    label: translate(language ?? "en", "vpnVerified", { vpn }),
+    detail: translate(language ?? "en", "directMediaViaVpnPair", { vpn, pair: detail }),
   };
 }

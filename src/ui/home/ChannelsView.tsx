@@ -5,7 +5,7 @@ import { useState } from "react";
 import { useI18n } from "../../i18n";
 import type { NetworkAdapterInfo } from "../../session/types";
 import { toFriendlyError } from "../../session/errorTranslator";
-import type { LocalChannelItem } from "../layout/Sidebar";
+import type { LocalChannelItem } from "../../session/types";
 import { ListenPortField, parseListenPort } from "../ListenPortField";
 import { IconHash, IconRefresh } from "../Icons";
 import { ChannelJoinForm, PasswordField, panel, field, action } from "./ChannelJoinForm";
@@ -78,7 +78,7 @@ export function ChannelsView(props: Props) {
           <button className="min-w-0 flex-1 text-left" onClick={() => props.onEnter(ch.channelId)}>
             <strong className="block truncate">{ch.name}</strong><code className="text-xs text-fg-muted">{ch.channelId}</code>
           </button><span className="text-xs text-fg-secondary">{t(online ? "live" : "dormant")}</span>
-          <button className={action} disabled={busy} onClick={() => online || ch.passwordProtected ? props.onEnter(ch.channelId) : void run(() => props.onStart(ch, ""))}>{t(online || ch.passwordProtected ? "openRoom" : "startAsHost")}</button>
+          <button className={action} disabled={busy} onClick={() => online || ch.passwordProtected !== false ? props.onEnter(ch.channelId) : void run(() => props.onStart(ch, ""))}>{t(online || ch.passwordProtected !== false ? "openRoom" : "startAsHost")}</button>
           {confirm === ch.channelId && <button onClick={() => setConfirm("")}>{t("cancel")}</button>}
           <button className="text-xs text-danger-text disabled:opacity-40" disabled={busy || online} onClick={() => {
             if (confirm !== ch.channelId) setConfirm(ch.channelId);

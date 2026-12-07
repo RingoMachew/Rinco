@@ -1,17 +1,9 @@
-import type {
-  IceRestartStatus,
-  LogEvent,
-  PeerVoiceStats,
-  RoomSignalEvent,
-  SelectedCandidatePairStats,
-} from "../session/types";
-import { clamp, computeNormalizedAmplitude, mungeOpusLowLatencySdp } from "./audioPipeline.ts";
+import type { IceRestartStatus, LogEvent, PeerVoiceStats, RoomSignalEvent } from "../session/types.ts";
+import { clamp, mungeOpusLowLatencySdp } from "./audioPipeline.ts";
 
 import { SharePlayback } from "./sharePlayback.ts";
-
-type SinkCapableAudio = HTMLAudioElement & {
-  setSinkId?: (sinkId: string) => Promise<void>;
-};
+import { collectPeerStats } from "./peerStats.ts";
+import { VoicePlayback } from "./voicePlayback.ts";
 
 type DelayHintReceiver = RTCRtpReceiver & {
   playoutDelayHint?: number;
@@ -36,6 +28,7 @@ export interface PeerSessionHost {
   onStatsDirty: () => void;
   onIceRestartState: (status: IceRestartStatus, message: string) => void;
   getEffectiveOutputGain: (peerVolume: number) => number;
+  onOutputRouteFailed?: (id: string | null) => void;
   getOutputDeviceId: () => string | null;
   isOpusLowLatency: () => boolean;
   getPlayoutDelayMs: () => number;
@@ -76,12 +69,7 @@ export class PeerSession {
   public localCandidates: string[] = [];
   public remoteCandidates: string[] = [];
 
-  private remoteDriverAudio: HTMLAudioElement | null = null;
-  private remoteAudio: SinkCapableAudio | null = null;
-  private remoteSourceNode: MediaStreamAudioSourceNode | null = null;
-  private remoteGainNode: GainNode | null = null;
-  private remoteAnalyser: AnalyserNode | null = null;
-  private remoteAnalyserBuf = new Uint8Array(new ArrayBuffer(256));
+  private readonly playback: VoicePlayback;
 
   constructor(
     localPeerId: string,
@@ -96,15 +84,7 @@ export class PeerSession {
     this.polite = localPeerId.localeCompare(remotePeerId) > 0;
     this.host = host;
 
-    if (typeof document !== "undefined") {
-      this.remoteAudio = document.createElement("audio") as SinkCapableAudio;
-      this.remoteAudio.autoplay = true;
-      this.remoteAudio.volume = 1.0;
-
-      this.remoteDriverAudio = document.createElement("audio");
-      this.remoteDriverAudio.autoplay = true;
-      this.remoteDriverAudio.muted = true;
-    }
+    this.playback = new VoicePlayback(host, remotePeerId);
 
     // Stage 0/1 invariant: iceServers: [] (zero STUN/TURN)
     const pc = new RTCPeerConnection({ iceServers: [] });
@@ -175,7 +155,7 @@ export class PeerSession {
         .map(section => /^a=mid:([^\s]+)/m.exec(section)?.[1]);
       const mid = event.transceiver?.mid;
       if (mid != null && audioMids.indexOf(mid) > 0) {
-        if (!this.remoteAudio) return;
+        if (!this.playback.available) return;
         this.sharePlayback?.dispose();
         this.sharePlayback = new SharePlayback(this.host, () =>
           this.host.getEffectiveOutputGain(this.shareAuthorized && !this.shareMuted ? this.shareVolume : 0));
@@ -189,61 +169,7 @@ export class PeerSession {
         this.setPlayoutDelayMs(this.host.getPlayoutDelayMs());
       }
 
-      if (!this.remoteAudio) return;
-      this.teardownRemotePipeline();
-      const rawRemoteStream = event.streams[0]?.getAudioTracks()[0] === event.track && event.streams[0].getAudioTracks().length === 1
-        ? event.streams[0] : new MediaStream([event.track]);
-
-      if (typeof AudioContext !== "undefined") {
-        if (this.remoteDriverAudio) {
-          this.remoteDriverAudio.srcObject = rawRemoteStream;
-          void this.remoteDriverAudio.play().catch(() => {});
-        }
-
-        const ctx = await this.host.ensureAudioContext();
-        if (pc.connectionState === "closed") return;
-        const rSource = ctx.createMediaStreamSource(rawRemoteStream);
-        const rGain = ctx.createGain();
-        const rAnalyser = ctx.createAnalyser();
-        rAnalyser.fftSize = 256;
-        const rDest = ctx.createMediaStreamDestination();
-
-        rGain.gain.value = this.host.getEffectiveOutputGain(this.peerVolume);
-        rSource.connect(rGain);
-        rGain.connect(rAnalyser);
-        rAnalyser.connect(rDest);
-
-        this.remoteSourceNode = rSource;
-        this.remoteGainNode = rGain;
-        this.remoteAnalyser = rAnalyser;
-        this.remoteAnalyserBuf = new Uint8Array(new ArrayBuffer(rAnalyser.fftSize));
-
-        this.remoteAudio.srcObject = rDest.stream;
-        this.remoteAudio.volume = 1.0;
-      } else {
-        this.remoteAudio.srcObject = rawRemoteStream;
-        this.remoteAudio.volume = Math.min(1.0, this.host.getEffectiveOutputGain(this.peerVolume));
-      }
-
-      if (this.host.isOutputPausedByDeviceLoss()) {
-        this.pauseOutput();
-        return;
-      }
-
-      const sinkId = this.host.getOutputDeviceId();
-      if (sinkId && typeof this.remoteAudio.setSinkId === "function") {
-        try {
-          await this.remoteAudio.setSinkId(sinkId);
-        } catch (err) {
-          this.host.onLog("warn", "voice", `[${this.remotePeerId}] setSinkId 失败: ${String(err)}`);
-        }
-      }
-      try {
-        await this.remoteAudio.play();
-      } catch (err) {
-        this.host.onLog("warn", "voice", `[${this.remotePeerId}] 远端音频 play() 异常: ${String(err)}`);
-      }
-      this.host.onLog("info", "webrtc", `[${this.remotePeerId}] 已挂载远端音频流 (track=${event.track.id})`);
+      await this.playback.attach(event, pc, () => this.host.getEffectiveOutputGain(this.peerVolume), () => this.pauseOutput());
     };
 
     this.sender = pc.addTrack(track, stream);
@@ -424,58 +350,28 @@ export class PeerSession {
 
   public applyOutputGain(): void {
     this.sharePlayback?.applyGain();
-    const effective = this.host.getEffectiveOutputGain(this.peerVolume);
-    if (this.remoteGainNode) {
-      this.remoteGainNode.gain.value = effective;
-      if (this.remoteAudio && !this.host.isOutputPausedByDeviceLoss()) {
-        this.remoteAudio.volume = 1.0;
-      }
-    } else if (this.remoteAudio) {
-      this.remoteAudio.volume = Math.min(1.0, effective);
-    }
+    this.playback.applyGain(this.host.getEffectiveOutputGain(this.peerVolume));
   }
 
   public pauseOutput(): void {
     this.sharePlayback?.pause();
-    if (this.remoteGainNode) {
-      this.remoteGainNode.gain.value = 0;
-    }
-    if (this.remoteAudio) {
-      this.remoteAudio.volume = 0;
-      try {
-        this.remoteAudio.pause();
-      } catch {
-        // ignore
-      }
-    }
+    this.playback.pause();
   }
 
   public async resumeOutput(deviceId: string | null): Promise<void> {
     await this.setOutputDevice(deviceId);
     await this.sharePlayback?.resume();
     this.applyOutputGain();
-    if (this.remoteAudio) {
-      if (this.remoteGainNode) {
-        this.remoteAudio.volume = 1.0;
-      }
-      try {
-        await this.remoteAudio.play();
-      } catch (err) {
-        this.host.onLog("warn", "voice", `[${this.remotePeerId}] 恢复输出播放失败: ${String(err)}`);
-      }
-    }
+    await this.playback.resume();
   }
 
   public async setOutputDevice(deviceId: string | null): Promise<void> {
     await this.sharePlayback?.setSink(deviceId);
-    if (!this.remoteAudio) return;
-    if (typeof this.remoteAudio.setSinkId === "function") {
-      await this.remoteAudio.setSinkId(deviceId ?? "");
-    }
+    await this.playback.setSink(deviceId);
   }
 
   public sampleOutputAmplitude(): number {
-    return computeNormalizedAmplitude(this.remoteAnalyser, this.remoteAnalyserBuf);
+    return this.playback.sampleOutputAmplitude();
   }
 
   public async restartIce(): Promise<void> {
@@ -513,97 +409,7 @@ export class PeerSession {
   }
 
   public async collectStats(): Promise<PeerVoiceStats> {
-    const report = await this.pc.getStats();
-    const localMap = new Map<string, Record<string, unknown>>();
-    const remoteMap = new Map<string, Record<string, unknown>>();
-    const pairMap = new Map<string, Record<string, unknown>>();
-    let selectedPairId: string | null = null;
-    let bytesSent = 0;
-    let bytesReceived = 0;
-    let packetsSent = 0;
-    let packetsLost = 0;
-    let packetsReceived: number | null = null;
-    let jitterMs: number | null = null;
-    let jitterBufferDelaySec = 0;
-    let jitterBufferEmittedCount = 0;
-
-    report.forEach((stat) => {
-      const raw = stat as unknown as Record<string, unknown>;
-      if (stat.type === "local-candidate") {
-        localMap.set(stat.id, raw);
-      } else if (stat.type === "remote-candidate") {
-        remoteMap.set(stat.id, raw);
-      } else if (stat.type === "candidate-pair") {
-        pairMap.set(stat.id, raw);
-      } else if (stat.type === "transport" && typeof raw.selectedCandidatePairId === "string") {
-        selectedPairId = raw.selectedCandidatePairId;
-      } else if (stat.type === "outbound-rtp" && raw.kind === "audio") {
-        bytesSent += Number(raw.bytesSent ?? 0);
-        packetsSent += Number(raw.packetsSent ?? 0);
-      } else if (stat.type === "inbound-rtp" && raw.kind === "audio") {
-        bytesReceived += Number(raw.bytesReceived ?? 0);
-        if (typeof raw.packetsReceived === "number") packetsReceived = (packetsReceived ?? 0) + raw.packetsReceived;
-        if (typeof raw.jitter === "number") jitterMs = Math.max(jitterMs ?? 0, raw.jitter * 1000);
-        packetsLost += Number(raw.packetsLost ?? 0);
-        if (typeof raw.jitterBufferDelay === "number") {
-          jitterBufferDelaySec += raw.jitterBufferDelay;
-        }
-        if (typeof raw.jitterBufferEmittedCount === "number") {
-          jitterBufferEmittedCount += raw.jitterBufferEmittedCount;
-        }
-      }
-    });
-
-    const jitterBufferDelayMs =
-      jitterBufferEmittedCount > 0
-        ? Math.round((jitterBufferDelaySec / jitterBufferEmittedCount) * 10000) / 10
-        : null;
-
-    if (!selectedPairId) {
-      for (const [id, pair] of pairMap.entries()) {
-        if (pair.nominated && pair.state === "succeeded") {
-          selectedPairId = id;
-          break;
-        }
-      }
-    }
-
-    let selectedCandidatePair: SelectedCandidatePairStats | null = null;
-    if (selectedPairId && pairMap.has(selectedPairId)) {
-      const pair = pairMap.get(selectedPairId)!;
-      const local = localMap.get(String(pair.localCandidateId ?? "")) ?? {};
-      const remote = remoteMap.get(String(pair.remoteCandidateId ?? "")) ?? {};
-      selectedCandidatePair = {
-        id: selectedPairId,
-        state: String(pair.state ?? "unknown"),
-        nominated: Boolean(pair.nominated),
-        localCandidateType: String(local.candidateType ?? "?"),
-        localProtocol: String(local.protocol ?? "?"),
-        localAddress: `${String(local.address ?? local.ip ?? "?")}:${String(local.port ?? "?")}`,
-        remoteCandidateType: String(remote.candidateType ?? "?"),
-        remoteProtocol: String(remote.protocol ?? "?"),
-        remoteAddress: `${String(remote.address ?? remote.ip ?? "?")}:${String(remote.port ?? "?")}`,
-        currentRoundTripTimeMs:
-          typeof pair.currentRoundTripTime === "number"
-            ? Math.round(pair.currentRoundTripTime * 1000)
-            : null,
-      };
-    }
-
-    return {
-      peerId: this.remotePeerId,
-      connectionState: this.pc.connectionState,
-      iceConnectionState: this.pc.iceConnectionState,
-      rttMs: selectedCandidatePair?.currentRoundTripTimeMs ?? null,
-      jitterBufferDelayMs,
-      jitterMs,
-      packetsReceived,
-      bytesSent,
-      bytesReceived,
-      packetsSent,
-      packetsLost,
-      selectedCandidatePair,
-    };
+    return collectPeerStats(this.pc, this.remotePeerId);
   }
 
   public scheduleRecovery(delay: number): void {
@@ -634,44 +440,11 @@ export class PeerSession {
     }
   }
 
-  private teardownRemotePipeline(): void {
-    if (this.remoteSourceNode) {
-      try {
-        this.remoteSourceNode.disconnect();
-      } catch {
-        // ignore
-      }
-      this.remoteSourceNode = null;
-    }
-    if (this.remoteGainNode) {
-      try {
-        this.remoteGainNode.disconnect();
-      } catch {
-        // ignore
-      }
-      this.remoteGainNode = null;
-    }
-    if (this.remoteAnalyser) {
-      try {
-        this.remoteAnalyser.disconnect();
-      } catch {
-        // ignore
-      }
-      this.remoteAnalyser = null;
-    }
-    if (this.remoteDriverAudio) {
-      this.remoteDriverAudio.srcObject = null;
-    }
-  }
-
   public dispose(): void {
     this.sharePlayback?.dispose();
     this.clearIceRestartTimer();
     this.pendingIceCandidates = [];
-    this.teardownRemotePipeline();
-    if (this.remoteAudio) {
-      this.remoteAudio.srcObject = null;
-    }
+    this.playback.dispose();
     try {
       this.pc.oniceconnectionstatechange = null;
       this.pc.onnegotiationneeded = null;

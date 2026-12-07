@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { act } from "react";
-import { event, mount, mountApp } from "./appTestHarness.mjs";
+import { act, createElement } from "react";
+import { component, event, findProps, mount, mountApp } from "./appTestHarness.mjs";
 import { useSoundEffects } from "../voice/soundEffects.ts";
 
 test("idle preview and join cue survive entry and sink rejection, and leave releases audio", async t => {
@@ -56,10 +56,12 @@ test("starting a dormant channel preserves its ID and peers cache the broadcast 
   assert.equal(room.channel_id, dormant.channel.channelId);
   assert.equal(room.channel_name, "Team");
   assert.equal(app.props(p => p.activeView).channels.length, 1);
-  await event("room://state", {...room, role: "peer", channel_name: "TEST", generation: 2});
+  await event("room://state", {...room, role: "peer", channel_name: "TEST", password_protected: true, generation: 2});
   assert.equal(app.props(p => p.onLeaveRoom).channelDisplayName, "TEST");
   assert.equal(app.props(p => p.activeView).channels[0].name, "TEST");
-  assert.equal(JSON.parse(storage.get("rinco.local_channels.v1"))[0].name, "TEST");
+  const cached = JSON.parse(storage.get("rinco.local_channels.v1"))[0];
+  assert.equal(cached.name, "TEST");
+  assert.equal(cached.passwordProtected, true);
 });
 
 test("host leave offers cancel, transfer and direct departure only when other members are online", async t => {
@@ -104,3 +106,40 @@ test("manual Quick Call and dormant reconnect retain the stress nickname", async
   assert.deepEqual(app.calls.filter(c => c.cmd === "cmd_join_room").map(c => c.args.nickname),
     ["Bot-01", "Bot-01"]);
 });
+
+for (const passwordProtected of [true, undefined]) {
+  test(`saved channel password confirmation with protection ${passwordProtected}`, async t => {
+    const Channels = component("src/ui/home/ChannelsView.tsx", "ChannelsView");
+    const Dormant = component("src/ui/home/DormantChannelView.tsx", "DormantChannelView");
+    const channel = { channelId: "ch_0123456789abcdef", name: "Team", passwordProtected };
+    const started = [];
+    let screen, selected;
+    function List() {
+      screen = Channels({channels: [channel], adapters: [], maxMembers: 4, onEnter: id => { selected = id; },
+        onStart: () => assert.fail("protected channel started from list")});
+      return null;
+    }
+    function Detail() {
+      screen = Dormant({channel, onStartAsHost: async (_, password) => started.push(password)});
+      return null;
+    }
+    const render = mount(t, () => createElement(selected ? Detail : List));
+    await render();
+    await act(async () => findProps(screen, p => p.children === "Open room").onClick());
+    assert.equal(selected, channel.channelId);
+    await render();
+    const start = () => findProps(screen, p => p.children === "Start as Host");
+    const checkbox = () => findProps(screen, p => p.type === "checkbox");
+    const changePassword = value => act(async () => findProps(screen, p => p.type === "password").onChange({target:{value}}));
+    assert.ok(start().disabled);
+    await act(async () => checkbox().onChange({target:{checked:true}}));
+    assert.ok(!start().disabled);
+    await changePassword("fixture");
+    await changePassword("");
+    assert.equal(checkbox().checked, false);
+    assert.ok(start().disabled);
+    await act(async () => checkbox().onChange({target:{checked:true}}));
+    await act(async () => start().onClick());
+    assert.deepEqual(started, [""]);
+  });
+}

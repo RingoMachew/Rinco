@@ -201,6 +201,7 @@ export const en = {
   confirmDelete: "Confirm Delete",
   deleteChannel: "Delete Channel",
   channelIsCurrentlyDormant: "Channel is currently dormant",
+  startWithoutPassword: "Start this channel without a password",
   channelPasswordOptional: "Channel password (optional)",
   hidePassword: "Hide password",
   showPassword: "Show password",

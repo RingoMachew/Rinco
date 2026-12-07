@@ -7,6 +7,13 @@ const host = process.env.TAURI_DEV_HOST;
 export default defineConfig(async () => ({
   plugins: [react(), tailwindcss()],
   clearScreen: false,
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: { react: ["react", "react-dom/client"] },
+      },
+    },
+  },
   server: {
     port: 1420,
     strictPort: true,

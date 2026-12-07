@@ -249,3 +249,15 @@ export interface ChatMessageEvent {
   from_device_fp?: string | null;
   text: string;
 }
+
+export interface LocalChannelItem {
+  channelId: string;
+  name: string;
+  lastHostIp: string;
+  lastPort: number;
+  listenPort?: number;
+  maxMembers?: number;
+  showMemberCount?: boolean;
+  passwordProtected?: boolean;
+  inviteCode?: string;
+}

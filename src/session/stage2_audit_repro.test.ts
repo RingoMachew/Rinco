@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { act, Children, createElement, isValidElement } from "react";
-import { mount, event, findProps, component, mountApp as handoverApp } from "./appTestHarness.mjs";
+import { mount, event, findProps, component, mountScreens, mountApp as handoverApp } from "./appTestHarness.mjs";
 import { useSession } from "./useSession.ts";
 import { useVoice } from "../voice/useVoice.ts";
 import { useSpeakingMembers } from "../voice/speaking.ts";
@@ -113,14 +113,19 @@ test("an open report dialog is scoped to the current host instance", async t => 
   const View = component("src/ui/room/VoiceRoomView.tsx", "VoiceRoomView");
   let room = { active: true, role: "peer", mode: "persistent", channel_id: "same-channel",
     host_instance_id: "first-host", local_peer_id: "first-id", peers: [], last_rtt_ms: null };
-  let tree;
+  let tree, header;
+  function Header({props}) {
+    header = props.type(props.props);
+    return null;
+  }
   const render = mount(t, () => {
     tree = View({ roomState: room, stats: { peerStats: [], iceConnectionState: "new" },
       networkStatus: { ok: true }, adapters: [], iceRestartState: {status: "idle"}, theme: {} });
+    return createElement(Header, {props: Children.toArray(tree.props.children).find(el => el.type?.name === "VoiceRoomHeader")});
   });
   const dialog = () => findProps(tree, p => p.metrics && typeof p.onClose === "function");
   await render();
-  await act(async () => findProps(tree, p => p.children === "Report Issue").onClick());
+  await act(async () => findProps(header, p => p.children === "Report Issue").onClick());
   assert.ok(dialog());
   room = { ...room, host_instance_id: "second-host", local_peer_id: "second-id" };
   await render();
@@ -270,38 +275,25 @@ test("a successful migrated join clears reconnect warnings and ignores alerts fr
 });
 
 test("live language controls translate the room, open settings and existing error without replacing media", async t => {
-  const screens = {};
-  // Render the real components beneath the app's provider; only the HTML host is omitted.
-  function Inspect({ element }) {
-    screens[element.type.name] = element.type(element.props);
-    return null;
-  }
-  function inspectChildren(node) {
-    if (!isValidElement(node)) return [];
-    if (["VoiceRoomView", "SettingsModal", "Sidebar"].includes(node.type.name)) {
-      return [createElement(Inspect, { key: node.type.name, element: node })];
-    }
-    return Children.toArray(node.props.children).flatMap(inspectChildren);
-  }
-  const app = await handoverApp(t, cmd => {
+  const app = await mountScreens(t, ["VoiceRoomView", "SettingsModal", "Sidebar"], cmd => {
     if (cmd === "cmd_set_max_members") throw new Error("room_full");
     return [];
-  }, inspectChildren);
+  });
   await event("room://state", { ...app.room, mode: "ephemeral" });
   await act(async () => app.props(p => p.onSetMaxMembers).onSetMaxMembers(8));
   await act(async () => app.props(p => p.onOpenSettings).onOpenSettings());
   const room = app.props(p => p.activeView).roomState;
   const pcs = [...app.connections], tracks = [...app.tracks];
   assert.ok(pcs.length && tracks.length);
-  const hasText = (screen, text) => findProps(screens[screen], p => p.children === text);
+  const hasText = (screen, text) => app.find(screen, p => p.children === text);
   assert.ok(hasText("VoiceRoomView", "Transfer Host"));
   assert.ok(hasText("SettingsModal", "Settings"));
   assert.ok(app.props(p => p.children === "Room is full"));
   const callIndex = app.calls.length;
-  const appearance = findProps(screens.SettingsModal, p => p.onClick &&
+  const appearance = app.find("SettingsModal", p => p.onClick &&
     Children.toArray(p.children).some(el => isValidElement(el) && el.props.children === "Shortcuts & Theme"));
   await act(async () => appearance.onClick());
-  await act(async () => findProps(screens.SettingsModal, p => p.value === "en" && p.onChange).onChange({target: {value: "zh-CN"}}));
+  await act(async () => app.find("SettingsModal", p => p.value === "en" && p.onChange).onChange({target: {value: "zh-CN"}}));
   assert.equal(document.documentElement.lang, "zh-CN");
   assert.ok(hasText("VoiceRoomView", "转移房主"));
   assert.ok(hasText("SettingsModal", "设置"));
@@ -309,7 +301,7 @@ test("live language controls translate the room, open settings and existing erro
   assert.equal(app.calls.filter(c => c.cmd === "cmd_save_settings").at(-1).args.settings.language, "zh-CN");
 
 
-  await act(async () => findProps(screens.SettingsModal, p => p.value === "zh-CN").onChange({ target: { value: "en" } }));
+  await act(async () => app.find("SettingsModal", p => p.value === "zh-CN").onChange({ target: { value: "en" } }));
   assert.equal(document.documentElement.lang, "en");
   assert.ok(hasText("SettingsModal", "Appearance Theme"), "the same tab stays open");
   assert.ok(hasText("VoiceRoomView", "Transfer Host"));
@@ -320,4 +312,73 @@ test("live language controls translate the room, open settings and existing erro
   assert.ok(pcs.every(pc => pc.connectionState !== "closed"));
   assert.deepEqual(app.tracks, tracks);
   assert.ok(tracks.every(track => track.readyState === "live"));
+});
+
+test("lock before admission overrides default-open until explicit unmute after unlock", async t => {
+  const devices = Object.assign(new EventTarget(), { enumerateDevices: async () => [],
+    getUserMedia: async () => ({ getAudioTracks: () => [{ readyState: "live", stop() {} }] }) });
+  Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: devices });
+  t.after(() => { delete navigator.mediaDevices; });
+  let room = { active: false, channel_id: "", local_peer_id: "", peers: [] };
+  let voice;
+  const log = () => {};
+  const render = mount(t, () => { voice = useVoice(room, null, null, 1, 1, true, log); });
+  await render();
+  await event("desktop://force-mute", { reason: "session_lock" });
+  room = { ...room, active: true, channel_id: "A", local_peer_id: "me" };
+  await render();
+  await act(async () => voice.toggleMute());
+  assert.equal(voice.muted, true);
+  await event("desktop://mute-guard-released", { reason: "session_lock" });
+  assert.equal(voice.muted, true);
+  await act(async () => voice.toggleMute());
+  assert.equal(voice.muted, false);
+});
+
+test("unlock while idle and leaving a guarded call both restore the next join default", async t => {
+  const devices = Object.assign(new EventTarget(), { enumerateDevices: async () => [],
+    getUserMedia: async () => ({ getAudioTracks: () => [{ readyState: "live", stop() {} }] }) });
+  Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: devices });
+  t.after(() => { delete navigator.mediaDevices; });
+  let room = { active: false, channel_id: "", local_peer_id: "", peers: [] };
+  let voice;
+  const log = () => {};
+  const render = mount(t, () => { voice = useVoice(room, null, null, 1, 1, true, log); });
+  await render();
+  const lock = () => event("desktop://force-mute", { reason: "session_lock" });
+  const unlock = () => event("desktop://mute-guard-released", { reason: "session_lock" });
+  await lock();
+  await unlock();
+  room = { ...room, active: true, channel_id: "A", local_peer_id: "me" };
+  await render();
+  assert.equal(voice.muted, false);
+  await lock();
+  await unlock();
+  assert.equal(voice.muted, true);
+  room = { ...room, active: false };
+  await render();
+  room = { ...room, active: true, channel_id: "B" };
+  await render();
+  assert.equal(voice.muted, false);
+});
+
+test("expanded path details show one explanation for solo and offline rooms", async t => {
+  const app = await mountScreens(t, ["VoiceRoomView"]);
+  const solo = {...app.room, mode:"ephemeral", peers: app.room.peers.slice(0, 1)};
+  await event("room://state", solo);
+  const header = () => app.find("VoiceRoomView", p => p.onTogglePath);
+  await act(async () => header().onTogglePath());
+  function assertSummary() {
+    const path = header().mediaPath;
+    const summary = app.find("VoiceRoomView", p => Array.isArray(p.children) && p.children.includes(path.detail));
+    assert.ok(summary);
+    assert.ok(findProps(summary.children[0], p => Array.isArray(p.children) && p.children.includes(path.label)));
+    assert.equal(app.find("VoiceRoomView", p => Array.isArray(p.children) &&
+      p.children.some(child => child?.type === "strong" && child.props.children === "Bot-01")), undefined);
+  }
+  assertSummary();
+  await event("room://state", {...app.room, mode:"ephemeral"});
+  await event("network://status", {ok:false, reason:"offline"});
+  assert.equal(header().mediaPath.status, "network_changed");
+  assertSummary();
 });

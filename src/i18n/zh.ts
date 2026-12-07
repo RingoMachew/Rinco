@@ -203,6 +203,7 @@ export const zh: Record<TranslationKey, string> = {
   confirmDelete: "确认删除",
   deleteChannel: "删除频道",
   channelIsCurrentlyDormant: "频道当前处于休眠状态",
+  startWithoutPassword: "以无密码模式启动此频道",
   channelPasswordOptional: "频道密码（可选）",
   hidePassword: "隐藏密码",
   showPassword: "显示密码",

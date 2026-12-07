@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::AppHandle;
-use tokio::sync::mpsc;
+use super::host::PeerOutbox;
 use uuid::Uuid;
 
 const TTL: Duration = Duration::from_secs(120);
@@ -84,7 +84,7 @@ struct Member {
     id: String,
     nick: String,
     fp: String,
-    tx: Option<mpsc::UnboundedSender<SignalEnvelope>>,
+    tx: Option<PeerOutbox>,
 }
 impl Member {
     fn event(&self, to: &Member, host: &str, id: &str, accepted: Option<bool>) -> FriendEvent {
