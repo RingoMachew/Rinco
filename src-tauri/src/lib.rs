@@ -33,6 +33,34 @@ fn to_security_cert_mode(mode: CertModeSetting) -> CertMode {
 }
 
 #[tauri::command]
+async fn cmd_save_custom_sound(state: State<'_, AppState>, name: String, audio_base64: String) -> Result<String, String> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    if audio_base64.len() > storage::MAX_SOUND_BYTES.div_ceil(3) * 4 {
+        return Err("Choose a sound no larger than 2 MiB.".into());
+    }
+    let storage = state.storage.clone();
+    tokio::task::spawn_blocking(move || {
+        let bytes = STANDARD.decode(audio_base64).map_err(|_| "Invalid audio encoding.")?;
+        storage.save_custom_sound(&name, &bytes)
+    }).await.map_err(|_| "Could not save the sound.")?
+}
+
+#[tauri::command]
+async fn cmd_load_custom_sound(state: State<'_, AppState>) -> Result<tauri::ipc::Response, String> {
+    let storage = state.storage.clone();
+    let bytes = tokio::task::spawn_blocking(move || storage.load_custom_sound())
+        .await.map_err(|_| "Could not load the sound.")??;
+    Ok(tauri::ipc::Response::new(bytes.unwrap_or_default()))
+}
+
+#[tauri::command]
+async fn cmd_clear_custom_sound(state: State<'_, AppState>) -> Result<(), String> {
+    let storage = state.storage.clone();
+    tokio::task::spawn_blocking(move || storage.clear_custom_sound())
+        .await.map_err(|_| "Could not reset the sound.")?
+}
+
+#[tauri::command]
 fn cmd_get_stress_config(config: State<'_, Mutex<StressRuntimeConfig>>) -> Result<StressRuntimeConfig, String> {
     Ok(config.lock().map_err(|_| "Runtime configuration unavailable")?.take_for_frontend())
 }
@@ -310,6 +338,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             cmd_get_stress_config,
+            cmd_save_custom_sound,
+            cmd_load_custom_sound,
+            cmd_clear_custom_sound,
             cmd_list_adapters,
             cmd_load_settings,
             cmd_save_settings,

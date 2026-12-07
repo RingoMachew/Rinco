@@ -6,6 +6,7 @@ import type { LocalChannelItem } from "../layout/Sidebar";
 interface DormantChannelViewProps {
   channel: LocalChannelItem;
   busy: boolean;
+  onDelete: (channelId: string) => Promise<void>;
   onStartAsHost: (channel: LocalChannelItem, password: string) => Promise<void>;
   onReconnectLastHost: (channel: LocalChannelItem, password: string) => Promise<void>;
 }
@@ -13,10 +14,13 @@ interface DormantChannelViewProps {
 export function DormantChannelView({
   channel,
   busy,
+  onDelete,
   onStartAsHost,
   onReconnectLastHost,
 }: DormantChannelViewProps) {
   const [password, setPassword] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [showPwd, setShowPwd] = useState(false);
   const [probing, setProbing] = useState(false);
   const [probeNote, setProbeNote] = useState(
@@ -25,7 +29,7 @@ export function DormantChannelView({
 
   const handleProbe = async () => {
     setProbing(true);
-    setProbeNote("Probing last known host on Radmin VPN...");
+    setProbeNote("Probing the last known host...");
     try {
       if (channel.inviteCode) {
         await onReconnectLastHost(channel, password);
@@ -50,9 +54,17 @@ export function DormantChannelView({
             Dormant
           </span>
         </div>
-        <span className="font-mono text-[11px] text-fg-muted tabular-nums">
-          {channel.channelId}
-        </span>
+        <div className="flex items-center gap-3 text-xs">
+          {confirmDelete && <button disabled={deleting} onClick={() => setConfirmDelete(false)}>Cancel</button>}
+          <button disabled={busy || deleting} className="rounded border border-danger-border px-2 py-1 text-danger-text"
+            onClick={async () => {
+              if (!confirmDelete) { setConfirmDelete(true); return; }
+              setDeleting(true);
+              try { await onDelete(channel.channelId); }
+              finally { setDeleting(false); setConfirmDelete(false); }
+            }}>{confirmDelete ? "Confirm Delete" : "Delete Channel"}</button>
+          <span className="font-mono text-fg-muted">{channel.channelId}</span>
+        </div>
       </header>
 
       <div className="flex-1 flex items-center justify-center p-6">

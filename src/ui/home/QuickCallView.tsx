@@ -118,7 +118,7 @@ export function QuickCallView({
                       <select value={selectedIp} onChange={(e) => onSelectAdapter(e.target.value)}
                         className="w-full rounded-lg bg-elevated border border-border-subtle px-2 py-2 text-[12px] text-fg">
                         {adapters.length === 0 && <option value="">No adapters</option>}
-                        {adapters.map((a) => <option key={a.ip} value={a.ip}>{a.name} · {a.ip}</option>)}
+                        {adapters.map((a) => <option key={a.ip} value={a.ip}>{a.vpn_name && `[${a.vpn_name}] `}{a.name} · {a.ip}</option>)}
                       </select>
                     </label>
                     <button type="button" onClick={onRefreshAdapters}

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { MembershipSounds, soundEffectsAudible } from "./soundEffects.ts";
+import { speakingUntil } from "./speaking.ts";
 import type { RoomStateSnapshot, VoiceStatsSnapshot } from "../session/types.ts";
 import { evaluateMediaPath } from "./mediaPath.ts";
 import { mungeOpusLowLatencySdp, VoiceEngine } from "./webrtc.ts";
@@ -657,6 +659,10 @@ test("evaluateMediaPath classifies idle, connecting, verified_radmin, unverified
   };
 
   const verifiedRes = evaluateMediaPath(activeRoom, radminStats, adapters, okNet);
+  const alternative = evaluateMediaPath(activeRoom, radminStats,
+    adapters.map(a => ({ ...a, is_radmin: false, vpn_name: "ZeroTier" })), okNet);
+  assert.equal(alternative.label, "ZeroTier Verified");
+  assert.equal(alternative.status, "verified_radmin");
   assert.equal(verifiedRes.status, "verified_radmin");
   assert.ok(verifiedRes.detail.includes("26.10.0.1:50000 -> 26.200.5.9:50001"));
 
@@ -740,6 +746,35 @@ test("new peers get an eight-second connection deadline and connected peers canc
   await new Promise<void>(resolve => setImmediate(resolve));
   assert.deepEqual(stalled.createOfferOptions, [{ iceRestart: true }]);
   assert.equal(healthy.createOfferOptions.length, 0);
+});
+
+test("speaking ring follows the threshold, release delay and immediate mute", () => {
+  assert.equal(speakingUntil(0, 0.06, false, 10), 0);
+  const deadline = speakingUntil(0, 0.061, false, 10);
+  assert.equal(deadline, 210);
+  assert.equal(speakingUntil(deadline, 0, false, 209), deadline);
+  assert.equal(speakingUntil(deadline, 0, false, 210), 0);
+  assert.equal(speakingUntil(deadline, 1, true, 11), 0);
+});
+
+test("membership sounds skip initial rosters, coalesce changes and consume muted events", () => {
+  const tracker = new MembershipSounds();
+  const room = ids => ({ active: true, channel_id: "ch", host_instance_id: "host", local_peer_id: "me",
+    peers: ids.map(peer_id => ({ peer_id })) });
+  const roster = ["me", ...Array.from({ length: 9 }, (_, i) => String(i))];
+  assert.deepEqual(tracker.update(room([]), true), ["self_join"]);
+  assert.deepEqual(tracker.update(room(roster), true), []);
+  assert.deepEqual(tracker.update(room(["me"]), true), ["peer_leave"]);
+  assert.deepEqual(tracker.update(room(roster), true), ["peer_join"]);
+  for (const flags of [[false, false, false], [true, true, false], [true, false, true]]) {
+    const audible = soundEffectsAudible(...flags);
+    assert.equal(audible, false);
+    assert.deepEqual(tracker.update(room(["me"]), audible), []);
+    assert.deepEqual(tracker.update(room(roster), audible), []);
+    assert.deepEqual(tracker.update(room(roster), true), []);
+  }
+  assert.deepEqual(tracker.update({ ...room([]), active: false }, true), []);
+  assert.deepEqual(tracker.update(room(roster), true), ["self_join"]);
 });
 
 test("disconnected ICE restarts after four seconds and cancels recovery on connection", async t => {

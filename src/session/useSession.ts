@@ -286,8 +286,14 @@ export function useSession() {
   return {
     ...handover, reports, reportUnavailable, sendMemberReport,
     removeRecentRoom: async (channelId: string) => {
-      try { setRecentRooms(await invoke<RecentRoom[]>("cmd_remove_recent_room", { channelId })); }
-      catch (err) { setError(String(err)); }
+      if (currentRoom.current.active && currentRoom.current.channel_id === channelId) {
+        setError("Leave the room before removing this channel.");
+        return false;
+      }
+      try {
+        setRecentRooms(await invoke<RecentRoom[]>("cmd_remove_recent_room", { channelId }));
+        return true;
+      } catch { setError("Could not remove the recent room."); return false; }
     },
     adapters,
     roomState,

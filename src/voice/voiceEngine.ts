@@ -248,6 +248,10 @@ export class VoiceEngine {
     return this.setOutputDevice(newDeviceId);
   }
 
+  public sampleMemberAmplitude(id: string, local: boolean): number {
+    return local ? this.inputPipeline.sampleAmplitude(this.muted) : this.sessions.get(id)?.sampleOutputAmplitude() ?? 0;
+  }
+
   public sampleAmplitudes(): { input: number; output: number } {
     const input = this.inputPipeline.sampleAmplitude(this.muted);
     let output = 0;

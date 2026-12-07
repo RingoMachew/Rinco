@@ -11,6 +11,8 @@ pub struct NetworkAdapterInfo {
     #[serde(default)]
     pub prefix_len: Option<u8>,
     pub is_radmin: bool,
+    #[serde(default)]
+    pub vpn_name: Option<String>,
     pub is_loopback: bool,
     pub is_up: bool,
 }
@@ -29,6 +31,12 @@ pub fn is_radmin_adapter(name: &str, description: &str) -> bool {
     let n = name.to_ascii_lowercase();
     let d = description.to_ascii_lowercase();
     n.contains("radmin") || d.contains("radmin")
+}
+
+fn vpn_name(name: &str, description: &str) -> Option<&'static str> {
+    let text = format!("{name} {description}").to_ascii_lowercase();
+    ["Radmin", "Tailscale", "ZeroTier", "EasyTier", "WireGuard", "Wintun"]
+        .into_iter().find(|label| text.contains(&label.to_ascii_lowercase()))
 }
 
 pub fn normalize_ipv4(ip: IpAddr) -> Option<Ipv4Addr> {
@@ -72,7 +80,7 @@ pub fn extract_ipv4_prefix_len(host_v4: Ipv4Addr, prefixes: &[(IpAddr, u32)]) ->
 
 #[cfg(target_os = "windows")]
 mod platform {
-    use super::{extract_ipv4_prefix_len, is_radmin_adapter, NetworkAdapterInfo};
+    use super::{extract_ipv4_prefix_len, is_radmin_adapter, vpn_name, NetworkAdapterInfo};
     use ipconfig::OperStatus;
     use std::net::IpAddr;
 
@@ -106,6 +114,7 @@ mod platform {
                         ip: v4.to_string(),
                         prefix_len,
                         is_radmin,
+                        vpn_name: vpn_name(&name, &description).map(str::to_owned),
                         is_loopback,
                         is_up,
                     });
@@ -116,6 +125,7 @@ mod platform {
         result.sort_by(|a, b| {
             b.is_radmin
                 .cmp(&a.is_radmin)
+                .then_with(|| b.vpn_name.is_some().cmp(&a.vpn_name.is_some()))
                 .then_with(|| a.is_loopback.cmp(&b.is_loopback))
                 .then_with(|| a.name.cmp(&b.name))
                 .then_with(|| a.ip.cmp(&b.ip))
@@ -283,6 +293,17 @@ pub fn decode_invite(code: &str) -> Result<InvitePayload, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recognizes_virtual_adapters_by_name_or_description() {
+        for label in ["Radmin", "Tailscale", "ZeroTier", "EasyTier", "WireGuard", "Wintun"] {
+            assert_eq!(vpn_name(&label.to_uppercase(), ""), Some(label));
+            assert_eq!(vpn_name("VPN", &format!("{label} virtual adapter")), Some(label));
+            assert_eq!(is_radmin_adapter("VPN", label), label == "Radmin");
+        }
+        assert_eq!(vpn_name("Ethernet", "Realtek PCIe"), None);
+        assert_eq!(vpn_name("Tailscale", "Wintun"), Some("Tailscale"));
+    }
 
     #[test]
     fn radmin_detection_does_not_rely_on_ip_prefix() {

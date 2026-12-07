@@ -8,6 +8,7 @@ import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { useSession } from "./useSession.ts";
 import { useVoice } from "../voice/useVoice.ts";
+import { useSpeakingMembers } from "../voice/speaking.ts";
 
 // Null-rendering React host. Only the browser and IPC boundaries are simulated.
 function mount(t, read, ipc = () => []) {
@@ -29,6 +30,31 @@ function mount(t, read, ipc = () => []) {
 }
 
 const event = (name, payload) => act(async () => { await emit(name, payload); });
+
+test("speaking sampler pauses while hidden, resumes on visibility and stops on leave", async t => {
+  const doc = Object.assign(new EventTarget(), { hidden: false });
+  globalThis.document = doc;
+  t.after(() => { delete globalThis.document; });
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  let samples = 0;
+  const sample = () => { samples++; return 1; };
+  const room = { active: true, host_instance_id: "host", local_peer_id: "me", peers: [{peer_id: "me"}] };
+  let lit;
+  const render = mount(t, () => { lit = useSpeakingMembers(room, false, sample); });
+  await render();
+  assert.ok(lit.has("me"));
+  await act(async () => { doc.hidden = true; doc.dispatchEvent(new Event("visibilitychange")); });
+  const before = samples;
+  await act(async () => t.mock.timers.tick(1000));
+  assert.equal(samples, before);
+  assert.equal(lit.size, 0);
+  await act(async () => { doc.hidden = false; doc.dispatchEvent(new Event("visibilitychange")); });
+  assert.equal(samples, before + 1);
+  room.active = false;
+  await render();
+  await act(async () => t.mock.timers.tick(1000));
+  assert.equal(samples, before + 1);
+});
 
 test("a finished room's transfer timeout stays out of the next room", async t => {
   let session;
@@ -196,6 +222,37 @@ async function handoverApp(t, ipc = () => []) {
   const submit = () => act(async () => findProps(dialog, p => p.onSubmit).onSubmit({ preventDefault() {} }));
   return { calls, props, tracks, connections, idle, room, submit, field: pred => findProps(dialog, pred) };
 }
+
+test("deleting a dormant channel clears both stores, protects the active room and returns to Quick Call", async t => {
+  const app = await handoverApp(t);
+  const data = new Map();
+  window.localStorage = { setItem: (key, value) => data.set(key, value), getItem: key => data.get(key) ?? null };
+  await act(async () => app.props(p => p.onCreate).onCreate("Team", "", false, 0));
+  const { channel, onDelete } = app.props(p => p.onDelete);
+  const key = "rinco.local_channels.v1";
+  assert.equal(JSON.parse(data.get(key))[0].channelId, channel.channelId);
+  await event("room://state", { ...app.room, channel_id: channel.channelId });
+  await act(async () => onDelete(channel.channelId));
+  assert.equal(app.calls.filter(c => c.cmd === "cmd_remove_recent_room").length, 0);
+  assert.equal(JSON.parse(data.get(key)).length, 1);
+  await event("room://state", app.idle);
+  await act(async () => app.props(p => p.onDelete).onDelete(channel.channelId));
+  assert.deepEqual(app.calls.find(c => c.cmd === "cmd_remove_recent_room").args, { channelId: channel.channelId });
+  assert.deepEqual(JSON.parse(data.get(key)), []);
+  assert.equal(app.props(p => p.activeView).activeView.kind, "quick-call");
+});
+
+test("diagnostics returns directly to either the active quick room or the active persistent channel", async t => {
+  const app = await handoverApp(t);
+  for (const mode of ["ephemeral", "persistent"]) {
+    await event("room://state", { ...app.room, mode });
+    await act(async () => app.props(p => p.activeView).onSelectView({ kind: "diagnostics" }));
+    await act(async () => app.props(p => p.onBackToRoom).onBackToRoom());
+    const expected = mode === "ephemeral" ? { kind: "quick-call" } : { kind: "channel", channelId: "channel" };
+    assert.deepEqual(app.props(p => p.activeView).activeView, expected);
+    assert.ok(app.props(p => p.onToggleMute));
+  }
+});
 
 for (const idleFirst of [false, true]) {
 test(`Leave room releases media and returns to Quick Call with idle delivered ${idleFirst ? "before" : "after"} migration`, async t => {

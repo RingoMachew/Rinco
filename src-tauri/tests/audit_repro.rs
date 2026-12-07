@@ -179,10 +179,8 @@ fn an_expired_failure_history_does_not_penalize_a_returning_user() {
             let ip = IpAddr::from([127, 0, 0, 1]);
             assert_eq!(limiter.record_failure(ip), None);
             assert_eq!(limiter.record_failure(ip), None);
-            // Age only the existing timestamp. Check and record use production time and code.
-            limiter.entries.lock().unwrap().get_mut(&ip).unwrap().last_attempt =
-                Instant::now() - Duration::from_secs(301);
-            assert_eq!(limiter.check(ip), Ok(()));
+            let last = limiter.entries.lock().unwrap().get(&ip).unwrap().last_attempt;
+            assert_eq!(limiter.check_at(ip, last + Duration::from_secs(301)), Ok(()));
             limiter.record_failure(ip)
         }
     }

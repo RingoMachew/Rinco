@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { SoundSettings } from "./SoundSettings";
 import type {
   AppSettings,
   CertModeSetting,
@@ -25,6 +26,9 @@ interface SettingsModalProps {
   themeId: RincoThemeId;
   onSelectTheme: (id: RincoThemeId) => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => Promise<AppSettings>;
+  canPreview: boolean;
+  preview: () => Promise<void>;
+  onSoundName: (name: string | null) => void;
   shortcutToggleCount: number;
   onApplyShortcut: (shortcut: string) => Promise<string>;
   onChangeInputDevice: (id: string | null) => Promise<void>;
@@ -45,6 +49,7 @@ export function SettingsModal({
   themeId,
   onSelectTheme,
   onUpdateSettings,
+  canPreview, preview, onSoundName,
   shortcutToggleCount,
   onApplyShortcut,
   onChangeInputDevice,
@@ -130,6 +135,8 @@ export function SettingsModal({
           <div className="flex-1 overflow-y-auto p-5 space-y-5">
             {tab === "audio" && (
               <>
+                <SoundSettings settings={settings} canPreview={canPreview} preview={preview} onName={onSoundName}
+                  setEnabled={enabled => void onUpdateSettings({ sound_effects_enabled: enabled })} />
                 <div className="flex items-center justify-between">
                   <h3 className="text-[14px] font-semibold text-fg">
                     Audio Devices &amp; Gain
@@ -460,10 +467,10 @@ export function SettingsModal({
                     }
                     className="w-full px-3 py-2 rounded-lg bg-elevated border border-border-subtle font-mono text-[12px] text-fg"
                   >
-                    <option value="">Auto-select (Prefer Radmin VPN)</option>
+                    <option value="">Auto-select (Prefer VPN adapters)</option>
                     {adapters.map((a) => (
                       <option key={`${a.name}-${a.ip}`} value={a.ip}>
-                        {a.is_radmin ? "[Radmin] " : ""}
+                        {a.vpn_name ? `[${a.vpn_name}] ` : a.is_radmin ? "[Radmin] " : ""}
                         {a.ip} — {a.name}
                       </option>
                     ))}

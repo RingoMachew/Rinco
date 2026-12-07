@@ -1,3 +1,4 @@
+import { soundEffectsAudible, useSoundEffects } from "../voice/soundEffects";
 import { HandoverModal } from "./modals/HandoverModal";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toFriendlyError } from "../session/errorTranslator";
@@ -89,7 +90,7 @@ export function RincoApp() {
   }, []);
 
   const { config: stress, password: stressPassword } = useStressConfig();
-  const { loaded, settings, updateSettings, applyMuteShortcut } = useSettings(
+  const { loaded, settings, updateSettings, applyMuteShortcut, setCustomSoundName } = useSettings(
     handleShortcutToggle,
     appendLog,
   );
@@ -123,6 +124,7 @@ export function RincoApp() {
     stats,
     iceRestartState,
     sampleInputAmplitude,
+    sampleMemberAmplitude,
     sampleOutputAmplitude,
     refreshDevices,
     toggleMute,
@@ -151,6 +153,10 @@ export function RincoApp() {
     handoverState.migrationHost,
   );
 
+  const soundsAudible = loaded && !outputDeviceLost &&
+    soundEffectsAudible(settings.sound_effects_enabled, deafened, Boolean(stress?.syntheticAudio));
+  const previewSound = useSoundEffects(roomState, soundsAudible, settings.custom_join_sound_name,
+    settings.output_device_id, settings.output_volume);
   const retryConnections = async () => {
     await Promise.all([retrySignaling(), recoverPeers()]);
   };
@@ -196,6 +202,8 @@ export function RincoApp() {
   const [localChannels, setLocalChannels] = useState<LocalChannelItem[]>(() =>
     loadLocalChannels(),
   );
+  const latestChannels = useRef(localChannels);
+  latestChannels.current = localChannels;
   const [isOnline, setIsOnline] = useState(() =>
     typeof navigator !== "undefined" ? navigator.onLine : true,
   );
@@ -232,7 +240,7 @@ export function RincoApp() {
       return settings.preferred_interface_ip;
     }
     return (
-      adapters.find((a) => a.is_radmin && a.is_up)?.ip ??
+      adapters.find((a) => (a.is_radmin || a.vpn_name) && a.is_up)?.ip ??
       adapters.find((a) => a.is_up)?.ip ??
       adapters[0]?.ip ??
       ""
@@ -274,7 +282,7 @@ export function RincoApp() {
 
   const handleStartQuickHost = async (password: string, port: number) => {
     if (!selectedIp) {
-      setError("No available network adapter found. Please check Radmin VPN or Settings.");
+      setError("No available network adapter found. Check your VPN or LAN adapter in Settings.");
       return;
     }
     await startHost(
@@ -429,13 +437,13 @@ export function RincoApp() {
     if (!isOnline) {
       return {
         tone: "danger" as const,
-        text: "System reports offline network state. Check your Radmin VPN or LAN adapter.",
+        text: "System reports offline network state. Check your VPN or LAN adapter.",
       };
     }
     if (!networkStatus.ok) {
       return {
         tone: "danger" as const,
-        text: networkStatus.reason || "Network adapter or Radmin VPN went offline.",
+        text: networkStatus.reason || "The network adapter went offline.",
       };
     }
     if (inputDeviceLost) {
@@ -571,6 +579,10 @@ export function RincoApp() {
         <div className="flex-1 min-h-0">
           {activeView.kind === "diagnostics" ? (
             <DiagnosticsView reports={reports} openReports={openReports}
+              onBackToRoom={() => {
+                if (roomState.active) setActiveView(roomState.mode === "persistent"
+                  ? { kind: "channel", channelId: roomState.channel_id } : { kind: "quick-call" });
+              }}
               shortcutToggleCount={shortcutToggleCount}
               roomState={roomState}
               stats={stats}
@@ -617,6 +629,7 @@ export function RincoApp() {
               iceRestartState={iceRestartState}
               theme={theme}
               sampleInputAmplitude={sampleInputAmplitude}
+              sampleMemberAmplitude={sampleMemberAmplitude}
               sampleOutputAmplitude={sampleOutputAmplitude}
               onToggleMute={() => toggleMute(false)}
               onToggleDeafen={toggleDeafen}
@@ -642,6 +655,15 @@ export function RincoApp() {
             />
           ) : activeView.kind === "channel" && selectedChannel ? (
             <DormantChannelView
+              key={selectedChannel.channelId}
+              onDelete={async (id) => {
+                if (!(await removeRecentRoom(id))) return;
+                const remaining = latestChannels.current.filter(channel => channel.channelId !== id);
+                try { window.localStorage.setItem(CHANNELS_STORAGE_KEY, JSON.stringify(remaining)); }
+                catch { setError("Could not remove the saved channel."); return; }
+                setLocalChannels(remaining);
+                setActiveView(view => view.kind === "channel" && view.channelId === id ? { kind: "quick-call" } : view);
+              }}
               channel={selectedChannel}
               busy={busy}
               onStartAsHost={handleStartChannelAsHost}
@@ -663,7 +685,7 @@ export function RincoApp() {
               }}
               onStartHost={handleStartQuickHost}
               onJoinRoom={handleJoinQuickRoom}
-              onRemoveRecentRoom={removeRecentRoom}
+              onRemoveRecentRoom={async id => { await removeRecentRoom(id); }}
               recentRooms={recentRooms}
             />
           )}
@@ -699,6 +721,9 @@ export function RincoApp() {
         themeId={themeId}
         onSelectTheme={setThemeId}
         onUpdateSettings={updateSettings}
+        canPreview={soundsAudible}
+        preview={previewSound}
+        onSoundName={setCustomSoundName}
         onApplyShortcut={applyMuteShortcut}
         onChangeInputDevice={changeInputDevice}
         onChangeOutputDevice={changeOutputDevice}

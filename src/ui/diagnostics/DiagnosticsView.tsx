@@ -13,6 +13,7 @@ import { IconCheck, IconDownload, IconRefresh } from "../Icons";
 type InspectorTab = "logs" | "anomalies" | "candidates" | "reports";
 
 interface DiagnosticsViewProps {
+  onBackToRoom: () => void;
   reports: MemberReportEvent[];
   openReports: boolean;
   shortcutToggleCount: number;
@@ -58,6 +59,7 @@ function CopyButton({ value, label }: { value: string; label: string }) {
 }
 
 export function DiagnosticsView({
+  onBackToRoom,
   reports, openReports,
   shortcutToggleCount,
   roomState,
@@ -137,6 +139,8 @@ export function DiagnosticsView({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          {roomState.active && <button type="button" onClick={onBackToRoom}
+            className="rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-accent-on">Back to Voice Room</button>}
           <select
             value={monitorIntervalSec}
             onChange={(e) => onSetMonitorIntervalSec(Number(e.target.value))}

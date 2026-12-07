@@ -68,7 +68,7 @@ export function Sidebar({
 
   const activeAdapter =
     adapters.find((a) => a.ip === selectedIp) ??
-    adapters.find((a) => a.is_radmin) ??
+    adapters.find((a) => a.is_radmin || a.vpn_name) ??
     adapters[0] ??
     null;
 
@@ -121,7 +121,7 @@ export function Sidebar({
             />
             <span className="font-mono tabular-nums truncate">
               {activeAdapter
-                ? `${activeAdapter.is_radmin ? "Radmin" : "LAN"} · ${activeAdapter.ip}`
+                ? `${activeAdapter.vpn_name ?? (activeAdapter.is_radmin ? "Radmin" : "LAN")} · ${activeAdapter.ip}`
                 : "No adapter"}
             </span>
           </div>

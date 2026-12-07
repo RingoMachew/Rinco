@@ -127,13 +127,18 @@
   - 新增 `scripts/stress-launch.ps1`（独立 `RINCO_DATA_DIR` + `WEBVIEW2_USER_DATA_FOLDER` + `--autoplay-policy=no-user-gesture-required` + `CloseMainWindow` / `taskkill /T /F` 进程树清理）与 `scripts/stress-summary.mjs`（自动解析 `data/monitors/*.jsonl` 汇总 RTT 均值/P95、丢包增量、抖动与连通率）；
   - 验收结果：`npm test` 46/46、`npm run build`、`cargo test --offline` 50/50（共 **96 项**）全绿，并已生成 `src-tauri/target/release/lan-voice.exe`。
 - [x] **WP-3B（房主交接实测缺陷定点热修 — 已验收通过）**：修复交接后新房主昵称丢回 `房主-xxxx`、迁移后丢失静音/耳聋同步、交接成功后误弹黄色 `Signaling reconnecting...`、多人迁移单对端卡 `new` 无初始 8s 超时自愈、交接失败提示条醒目化，以及根治「转移房主选择 Leave room 退出房间」后旧 `RoomManager.session` 未清空及前后端快照竞态问题；`npm test` 53/53、`npm run build`、Rust 43 单元 + 集成回归全过（共 **105 项**测试基线），并已重编 `lan-voice.exe`。
-- [ ] **WP-3C（v1.0.0 前高频体验与交互打磨包 — 已纳入规划）**：
-  - **说话时头像发光（Speaking Indicator）**：复用现有本地/远端 `AnalyserNode` 实时振幅采样，静音不亮、说话时平滑发光环；
-  - **进场/离场音效（内置 + 本地存储）**：内置 Web Audio 轻量提示音（入房/成员加入/成员离开），并支持用户选择本地音频文件存入应用数据目录持久化（含大小限制、试听与恢复默认）；
-  - **频道删除**：支持在侧栏/休眠频道页删除本地持久化频道（清理本地频道列表及对应最近房间，防止误删活跃房间）；
-  - **诊断页一键速返房间**：在房间内切至 `Diagnostics` 后，顶栏提供醒目 `Back to Voice Room` 快捷按钮；
-  - **多虚拟网卡识别泛化**：除 Radmin VPN 外，同时识别常见虚拟组网网卡（Tailscale / ZeroTier / EasyTier / WireGuard），作为 V1.5 去 Radmin 化之前的零门槛过渡方案。
-- [ ] **WP-3D（中英文多语言切换 i18n — 已提前至 v1.0.0 前）**：建立轻量零依赖 `en` / `zh-CN` 字典层，覆盖全部正式页面、弹窗、按钮、托盘与错误提示，持久化语言设置并支持 Settings 实时热切换。
+- [x] **WP-3C（v1.0.0 前高频体验与交互打磨包 — 已验收通过）**：
+  - **说话时头像发光（Speaking Indicator）**：复用现有本地/远端 `AnalyserNode` 每 90ms 采样（阈值 `0.06`、约 200ms 回落、静音即熄、后台隐藏暂停采样），零额外采集开销；
+  - **进场/离场音效（内置 + 本地存储）**：内置 Web Audio 提示音（`self_join` / `peer_join` / `peer_leave`，首次全量名单不连播，耳聋/压测/关开关静默），支持 ≤ 2 MiB PCM WAV / MP3 自定义音效原子持久化存储、试听与恢复默认；
+  - **频道删除**：休眠频道支持二次确认删除，同步清理 `localStorage` 与后端最近房间并自动返回 Quick Call，活跃房间严格保护；
+  - **诊断页一键速返房间**：通话期间顶栏显示 `Back to Voice Room`，临时房与持久化频道均可直返；
+  - **多虚拟网卡识别泛化 + 冷开机测试修复**：覆盖 Radmin / Tailscale / ZeroTier / EasyTier / WireGuard / Wintun 且优先排序，同时修复 `audit_repro` 冷开机 `Instant` 下溢；`npm test` 58/58、`npm run build`、`cargo test --offline` 55/55（共 **113 项**）全绿。
+- [ ] **WP-3D（中英文多语言切换 i18n — 排期 WP-3C 后）**：建立轻量零依赖 `en` / `zh-CN` 字典层，覆盖全部正式页面、弹窗、按钮、托盘与错误提示，持久化语言设置并支持 Settings 实时热切换。
+- [ ] **WP-3E（彻底改名 Rinco + 零服务器设备指纹好友系统 — 排期 WP-3D 后，方案已冻结）**：
+  - **彻底改名 Rinco**：`Cargo.toml`（`rinco` / `rinco_lib` → `rinco.exe`）、`package.json`（`rinco`）、`main.rs`、集成测试与压测脚本统一改名，**保留 `identifier: "com.rinco.app"`** 保护老用户数据与设备证书零丢失；
+  - **Optional mTLS 零依赖密码学身份验证**：基于现有 `rustls 0.23` + `PersistentDevice` 证书在 TLS 1.3 握手阶段验证客户端私钥签名，提取不可伪造的 256-bit `verified_client_fp`（向下兼容无证书旧客户端）；
+  - **好友名录与双向添加**：房内双向确认（`friend_req` / `friend_resp`，房主权威覆写身份）+ 房外 `rncf:` 好友名片码互加；持久化 `friends.json` 支持本地备注名、房内 `Friend` 徽标与**专属音量自动记忆（0–200%）**；
+  - **房主好友免密加入开关**：新增 `allow_friends_password_bypass`（默认关闭），开启时仅对 mTLS 验证通过且在房主好友列表中的成员跳过 Argon2id 密码校验；同步接入 WP-3D 双语词条。
 - [ ] **3–5 台真机（含低配机）实战游戏 1 小时压测**：监控 CPU、内存、游戏帧时间与网络抖动，彻底验证多路 UDP 语音流对游戏网络的影响（回应 #3 疑虑）。
 - [ ] **10 客户端实验负载压测（无 10 台真机时的标准解法）**：
   - **双机 1+9 跨 Radmin 等价压测法**：电脑 A（被测机）仅运行 **1 个真实客户端**（同时可开游戏测帧率与 CPU/内存）；电脑 B（压力发生器）多开 **5–9 个启用“虚拟合成音频源（Web Audio `OscillatorNode`/预录音频，不抢占麦克风）”的压测客户端**，经 Radmin VPN 连入同一房间。由于 Mesh 拓扑下被测机 A 承担的是 $N-1$ 条真实并发 WebRTC 连接与 9 路并发混音，**电脑 A 的 CPU/内存/网络包速率负载与真实 10 人开黑几乎 100% 等价**；
@@ -223,4 +228,6 @@
 | **2026-12-06** | 完成 **WP-3A（合成音频压测模式 + 单机/双机多开自动化工具链）验收通过**：落地 `stress.rs` 环境变量隔离、`syntheticAudio.ts` 调制连续音频源、`scripts/stress-launch.ps1` 与 `scripts/stress-summary.mjs`，`npm test` 46/46、`npm run build`、`cargo test --offline` 50/50（共 **96 项**）全绿；并同步定位单机手动双开房主交接失败系共用持久化设备证书同指纹拦截所致（独立目录或 Ephemeral 模式即可正常交接）。 |
 | **2026-12-06** | 签发 **WP-3B（房主交接实测 5 项缺陷定点热修）**；同时收录朋友实战反馈的 6 项体验与连接需求，拆分为 **WP-3C（头像说话发光、内置+本地进场音效、频道删除、诊断页速返房间、多虚拟网卡识别）**、**WP-3D（中英文 i18n 提前至 v1.0.0 前）**，并将 **V1.5 方向 A（模式 A：轻量信令中继 + STUN/TURN 去 Radmin 化穿透）** 标记为 `v1.0.0` 封板后最高优先级演进项。 |
 | **2026-12-07** | 完成 **WP-3B（房主交接实测 5 项缺陷定点热修）验收通过**：后端 `handover.rs` 离房按指针身份清空 `RoomManager.session`、`client.rs` 主动关闭/迁移退出重连循环并附带 `host_instance_id`、前端保留房内昵称与重发静音/耳聋状态、新建 `PeerSession` 补齐 8s 建连超时守卫、失败提示升级为红底警告条；`npm test` 53/53、`npm run build`、Rust 43 单元测试 + `stage2_audit_repro` 3/3 全绿，已重编 `lan-voice.exe`（顺记：Windows 刚开机不足 5 分钟时 `audit_repro` 中 `Instant::now() - 301s` 会触发下溢，后续顺手改为相对未来时间测试）。 |
+| **2026-12-07** | 已推送 WP-3A + WP-3B 至 `origin/main`（`92b635d`）并签发 **WP-3C**；通过 `/grill-me` + `/plan` 敲定 **WP-3E（彻底改名 `rinco.exe` / `rinco_lib` 保留 `com.rinco.app` + 基于 TLS 1.3 Optional mTLS 的零服务器好友名录、双向加好友、`rncf:` 名片码、专属音量记忆与房主好友免密开关）** 实施计划，排期定为 `WP-3C → WP-3D（中英文 i18n）→ WP-3E`。 |
+| **2026-12-07** | 完成 **WP-3C（说话头像发光、内置+本地进场音效、频道删除、诊断页速返房间、多虚拟网卡识别与冷开机测试修复）验收通过**：新增 `storage/sounds.rs`（WAV/MP3 结构校验、≤2 MiB、双槽位原子替换）、`voice/soundEffects.ts`、`voice/speaking.ts`、`modals/SoundSettings.tsx`，`npm test` 58/58、`npm run build`、`cargo test --offline` 55/55（共 **113 项**）全绿。 |
 | **2026-12-05** | 纳入长期规划：在 V1.0 封板后的演进路线中新增「模式 A：WebRTC 原生穿透（轻量公网信令中继 + 可配置 STUN/TURN）」，与模式 0 并存并为 V1.5 移动端提供跨外网基础。 |

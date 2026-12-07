@@ -4,6 +4,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex};
 use uuid::Uuid;
+mod sounds;
+pub const MAX_SOUND_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -54,6 +56,10 @@ fn default_playout_delay_ms() -> u32 {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
+    #[serde(default = "default_true")]
+    pub sound_effects_enabled: bool,
+    #[serde(default = "Option::default")]
+    pub custom_join_sound_name: Option<String>,
     pub preferred_interface_ip: Option<String>,
     pub input_device_id: Option<String>,
     pub output_device_id: Option<String>,
@@ -101,6 +107,7 @@ impl AppSettings {
         };
         self.max_room_members = self.max_room_members.clamp(2, 10);
         self.nickname = self.nickname.trim().chars().take(24).collect();
+        self.custom_join_sound_name = self.custom_join_sound_name.and_then(|s| sounds::display_name(&s).ok());
         self.playout_delay_ms = self.playout_delay_ms.clamp(0, 200);
         self
     }
@@ -121,6 +128,8 @@ impl Default for AppSettings {
             auto_mute_on_lock: true,
             max_room_members: 10,
             nickname: String::new(),
+            sound_effects_enabled: true,
+            custom_join_sound_name: None,
             strict_subnet_only: true,
             echo_cancellation: true,
             noise_suppression: true,
@@ -160,6 +169,8 @@ fn normalized_fingerprints(entries: impl IntoIterator<Item = String>) -> Vec<Str
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 struct PersistedState {
+    // Publish the new fixed sound slot and display name in one atomic settings update.
+    sound_slot_b: bool,
     settings: AppSettings,
     recent_rooms: Vec<RecentRoom>,
 }
@@ -306,7 +317,9 @@ impl StorageBackend for JsonFileStorage {
     fn save_settings(&self, settings: &AppSettings) -> Result<(), String> {
         let _permit = self.reserve_writer()?;
         let mut state = self.read_state_unlocked()?;
+        let name = state.settings.custom_join_sound_name.take().and_then(|s| sounds::display_name(&s).ok());
         state.settings = settings.clone().sanitized();
+        state.settings.custom_join_sound_name = name;
         self.write_state_atomic_unlocked(&state)
     }
 
@@ -372,6 +385,7 @@ mod tests {
             auto_gain_control: false,
             opus_low_latency: false,
             playout_delay_ms: 999,
+            ..Default::default()
         };
         storage.save_settings(&updated).expect("save settings");
 

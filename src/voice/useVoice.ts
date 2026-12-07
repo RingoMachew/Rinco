@@ -283,6 +283,8 @@ export function useVoice(
   const sampleInputAmplitude = useCallback(() => {
     return engineRef.current?.sampleAmplitudes().input ?? 0;
   }, []);
+  const sampleMemberAmplitude = useCallback((id: string, local: boolean) =>
+    engineRef.current?.sampleMemberAmplitude(id, local) ?? 0, []);
 
   const sampleOutputAmplitude = useCallback(() => {
     return engineRef.current?.sampleAmplitudes().output ?? 0;
@@ -386,6 +388,7 @@ export function useVoice(
     stats,
     iceRestartState,
     sampleInputAmplitude,
+    sampleMemberAmplitude,
     sampleOutputAmplitude,
     refreshDevices,
     toggleMute,

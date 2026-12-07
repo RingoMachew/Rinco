@@ -1,4 +1,5 @@
 import type { MemberReportEvent, MemberReportMetrics } from "../../session/types";
+import { useSpeakingMembers } from "../../voice/speaking";
 import { reportMetrics, metricSummary } from "../../session/memberReport";
 import { ReportIssueModal } from "../modals/ReportIssueModal";
 import { useEffect, useMemo, useState } from "react";
@@ -58,6 +59,7 @@ interface VoiceRoomViewProps {
   iceRestartState: IceRestartFeedback;
   theme: ThemeOption;
   sampleInputAmplitude: () => number;
+  sampleMemberAmplitude: (id: string, local: boolean) => number;
   sampleOutputAmplitude: () => number;
   onToggleMute: () => void;
   onToggleDeafen: () => void;
@@ -96,6 +98,7 @@ export function VoiceRoomView({
   iceRestartState,
   theme,
   sampleInputAmplitude,
+  sampleMemberAmplitude,
   sampleOutputAmplitude,
   onToggleMute,
   onToggleDeafen,
@@ -107,6 +110,7 @@ export function VoiceRoomView({
   onOpenDiagnostics,
 }: VoiceRoomViewProps) {
   const [reportOpen, setReportOpen] = useState(false);
+  const speaking = useSpeakingMembers(roomState, muted, sampleMemberAmplitude);
   useEffect(() => { setReportOpen(false); }, [
     roomState.host_instance_id, roomState.channel_id, roomState.local_peer_id, roomState.active,
   ]);
@@ -164,7 +168,7 @@ export function VoiceRoomView({
 
   const pathBadgeText =
     mediaPath.status === "verified_radmin"
-      ? "Radmin Verified"
+      ? mediaPath.label
       : mediaPath.status === "unverified"
         ? "Path Unverified"
         : mediaPath.status === "connecting"
@@ -353,7 +357,10 @@ export function VoiceRoomView({
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-center gap-3 min-w-0">
                         <div
-                          className={`w-10 h-10 rounded-full flex items-center justify-center text-[14px] font-semibold uppercase shrink-0 border-2 ${
+                          className={`w-10 h-10 rounded-full flex items-center justify-center text-[14px] font-semibold uppercase shrink-0 border-2 transition-shadow duration-150 ${
+                            !isMicMuted && !peer.is_mic_muted && speaking.has(peer.peer_id)
+                              ? "ring-2 ring-online shadow-[0_0_12px_var(--color-online)]" : ""
+                          } ${
                             !isMicMuted && isConnected
                               ? "border-online bg-online-subtle/40 text-fg"
                               : "border-border-strong bg-elevated text-fg-secondary"

@@ -320,12 +320,12 @@ pub async fn join_room_runtime<R: tauri::Runtime>(
     });
 
     // 3s Radmin / adapter online monitor using spawn_blocking (W3)
-    let had_radmin_at_join = tokio::task::spawn_blocking(list_ipv4_adapters)
+    let bind_ip = socket.get_ref().get_ref().0.local_addr().ok().map(|a| a.ip().to_string());
+    let vpn_at_join = tokio::task::spawn_blocking(list_ipv4_adapters)
         .await
         .ok()
         .and_then(Result::ok)
-        .map(|list| list.iter().any(|a| a.is_radmin && a.is_up))
-        .unwrap_or(false);
+        .and_then(|list| list.into_iter().find(|a| a.is_up && a.vpn_name.is_some() && Some(&a.ip) == bind_ip.as_ref()));
     let is_loopback_invite = invite.host == "127.0.0.1" || invite.host == "localhost";
     let rt_net = runtime.clone();
     let app_net = app.clone();
@@ -342,15 +342,15 @@ pub async fn join_room_runtime<R: tauri::Runtime>(
                         continue;
                     }
                     if let Ok(Ok(adapters)) = tokio::task::spawn_blocking(list_ipv4_adapters).await {
-                        let ok = if had_radmin_at_join {
-                            adapters.iter().any(|a| a.is_radmin && a.is_up)
+                        let ok = if let Some(vpn) = &vpn_at_join {
+                            adapters.iter().any(|a| a.ip == vpn.ip && a.is_up)
                         } else {
                             adapters.iter().any(|a| !a.is_loopback && a.is_up)
                         };
                         if !ok && prev_ok {
                             prev_ok = false;
-                            let reason = if had_radmin_at_join {
-                                "检测到本机 Radmin VPN 网卡已断开，无法维持跨网语音连接"
+                            let reason = if vpn_at_join.is_some() {
+                                "The VPN adapter used by this call is offline."
                             } else {
                                 "检测到本机可用网络适配器已全部断开，请检查网络连接"
                             };

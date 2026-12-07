@@ -54,13 +54,12 @@ function isSameSubnet(a: string, b: string, prefixLen: number): boolean {
   return (numA & mask) === (numB & mask);
 }
 
-function matchesRadminAdapter(address: string, radminAdapters: NetworkAdapterInfo[]): boolean {
+function matchAdapter(address: string, adapters: NetworkAdapterInfo[]): NetworkAdapterInfo | undefined {
   const ip = extractIpFromAddress(address);
-  if (!ip || ip === "?" || ip.endsWith(".local")) return false;
-  return radminAdapters.some((adapter) => {
-    if (adapter.ip === ip) return true;
-    const plen = adapter.prefix_len ?? 8;
-    return isSameSubnet(adapter.ip, ip, plen);
+  if (parseIpv4(ip) === null) return;
+  return adapters.find(a => a.ip === ip) ?? adapters.find(adapter => {
+    const prefix = adapter.prefix_len ?? (adapter.is_radmin ? 8 : 32);
+    return prefix > 0 && isSameSubnet(adapter.ip, ip, prefix);
   });
 }
 
@@ -86,16 +85,7 @@ export function evaluateMediaPath(
     };
   }
 
-  const radminAdapters = adapters.filter((a) => a.is_radmin);
-  if (roomState.listen_addr) {
-    const listenIp = extractIpFromAddress(roomState.listen_addr);
-    const listenRadmin = radminAdapters.find(
-      (a) => a.ip === listenIp || isSameSubnet(a.ip, listenIp, a.prefix_len ?? 8),
-    );
-    if (listenRadmin && !radminAdapters.some((a) => a.ip === listenRadmin.ip)) {
-      radminAdapters.push(listenRadmin);
-    }
-  }
+  const virtualAdapters = adapters.filter(a => a.is_radmin || a.vpn_name);
 
   const pairs = stats.peerStats
     .map((p) => p.selectedCandidatePair)
@@ -109,22 +99,20 @@ export function evaluateMediaPath(
     };
   }
 
-  if (radminAdapters.length > 0) {
-    const verifiedPair = pairs.find(
-      (pair) =>
-        matchesRadminAdapter(pair.localAddress, radminAdapters) ||
-        matchesRadminAdapter(pair.remoteAddress, radminAdapters),
-    );
-    if (verifiedPair) {
+  for (const pair of pairs) {
+    const adapter = matchAdapter(pair.localAddress, virtualAdapters) ?? matchAdapter(pair.remoteAddress, virtualAdapters);
+    if (adapter) {
+      const vpnName = adapter.vpn_name ?? "Radmin";
       return {
         status: "verified_radmin",
-        label: "Radmin 直连已验证",
-        detail: `媒体通道经 Radmin VPN 直连 (${verifiedPair.localAddress} -> ${verifiedPair.remoteAddress})`,
+        label: `${vpnName} Verified`,
+        detail: `Direct media via ${vpnName} (${pair.localAddress} -> ${pair.remoteAddress})`,
       };
     }
   }
 
   const primaryPair = pairs[0];
+  const hasOtherVpn = virtualAdapters.some(a => !a.is_radmin);
   const isMdnsHidden =
     primaryPair.localAddress.includes(".local") ||
     primaryPair.localAddress.includes("?") ||
@@ -136,6 +124,7 @@ export function evaluateMediaPath(
     label: "媒体路径未验证",
     detail: isMdnsHidden
       ? `P2P 语音已建连，但 WebView2 mDNS 隐私保护隐藏了明文 IP (${primaryPair.localAddress} -> ${primaryPair.remoteAddress})，属于正常现象`
-      : `P2P 语音已建连，当前候选地址未命中本机 Radmin 网卡 (${primaryPair.localAddress} -> ${primaryPair.remoteAddress})`,
+      : hasOtherVpn ? `No matching local VPN adapter (${primaryPair.localAddress} -> ${primaryPair.remoteAddress})`
+        : `P2P 语音已建连，当前候选地址未命中本机 Radmin 网卡 (${primaryPair.localAddress} -> ${primaryPair.remoteAddress})`,
   };
 }

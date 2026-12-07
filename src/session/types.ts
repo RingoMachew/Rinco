@@ -7,11 +7,14 @@ export interface NetworkAdapterInfo {
   ip: string;
   prefix_len?: number | null;
   is_radmin: boolean;
+  vpn_name?: string | null;
   is_loopback: boolean;
   is_up: boolean;
 }
 
 export interface AppSettings {
+  sound_effects_enabled: boolean;
+  custom_join_sound_name: string | null;
   preferred_interface_ip: string | null;
   input_device_id: string | null;
   output_device_id: string | null;

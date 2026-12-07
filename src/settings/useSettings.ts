@@ -4,6 +4,8 @@ import { listen } from "@tauri-apps/api/event";
 import type { AppSettings } from "../session/types";
 
 const DEFAULT_SETTINGS: AppSettings = {
+  sound_effects_enabled: true,
+  custom_join_sound_name: null,
   preferred_interface_ip: null,
   input_device_id: null,
   output_device_id: null,
@@ -123,6 +125,7 @@ export function useSettings(
 
   return {
     settings,
+    setCustomSoundName: (name: string | null) => setSettings(prev => ({ ...prev, custom_join_sound_name: name })),
     loaded,
     updateSettings,
     applyMuteShortcut,

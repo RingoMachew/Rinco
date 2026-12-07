@@ -168,7 +168,10 @@ impl IpRateLimiter {
     /// Checks whether `ip` is currently rate-limited.
     /// Returns `Ok(())` if allowed, or `Err(retry_after_secs)` if blocked.
     pub fn check(&self, ip: IpAddr) -> Result<(), u64> {
-        let now = Instant::now();
+        self.check_at(ip, Instant::now())
+    }
+
+    fn check_at(&self, ip: IpAddr, now: Instant) -> Result<(), u64> {
         let mut guard = self.entries.lock().unwrap_or_else(|e| e.into_inner());
         Self::prune_stale(&mut guard, ip, now);
 
