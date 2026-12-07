@@ -6,7 +6,8 @@ use super::protocol::{
     HEARTBEAT_INTERVAL, HEARTBEAT_TIMEOUT,
 };
 use crate::network::{decode_invite, list_ipv4_adapters, InvitePayload};
-use crate::security::build_tls_client_config;
+use crate::security::build_tls_client_config_with_identity;
+use crate::storage::JsonFileStorage;
 use chrono::Utc;
 use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use rustls::pki_types::ServerName;
@@ -22,6 +23,10 @@ use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 use uuid::Uuid;
 
 pub struct PeerRuntime {
+    pub(super) store: Option<Arc<JsonFileStorage>>,
+    pub(super) friends: StdMutex<super::friend_signaling::PeerRequests>,
+    pub(super) device_fp: Option<String>,
+    tls: Arc<rustls::ClientConfig>,
     password: Option<String>,
     incoming: StdMutex<Option<(Request, tokio::time::Instant)>>,
     activation_flushed: watch::Sender<String>,
@@ -217,11 +222,11 @@ where
 type Socket = tokio_tungstenite::WebSocketStream<tokio_rustls::client::TlsStream<TcpStream>>;
 
 async fn connect(
+    client_cfg: Arc<rustls::ClientConfig>,
     invite: &InvitePayload,
     nickname: &str,
     password: Option<&str>,
 ) -> Result<(Socket, HandshakeSuccess), String> {
-    let client_cfg = build_tls_client_config(&invite.fp)?;
     let connector = TlsConnector::from(client_cfg);
 
     let remote_addr_str = format!("{}:{}", invite.host, invite.port);
@@ -264,11 +269,12 @@ async fn connect(
 }
 
 async fn connect_with_timeout(
+    tls: Arc<rustls::ClientConfig>,
     invite: &InvitePayload,
     nickname: &str,
     password: Option<&str>,
 ) -> Result<(Socket, HandshakeSuccess), String> {
-    tokio::time::timeout(Duration::from_secs(20), connect(invite, nickname, password))
+    tokio::time::timeout(Duration::from_secs(20), connect(tls, invite, nickname, password))
         .await
         .map_err(|_| "Signaling handshake timed out".to_string())?
 }
@@ -279,8 +285,18 @@ pub async fn join_room_runtime<R: tauri::Runtime>(
     nickname: String,
     password: Option<String>,
 ) -> Result<(Arc<PeerRuntime>, RoomStateSnapshot), String> {
+    join_room_with_store(app, None, invite_code, nickname, password).await
+}
+
+pub async fn join_room_with_store<R: tauri::Runtime>(
+    app: AppHandle<R>, store: Option<Arc<JsonFileStorage>>, invite_code: String, nickname: String, password: Option<String>,
+) -> Result<(Arc<PeerRuntime>, RoomStateSnapshot), String> {
     let invite = decode_invite(&invite_code)?;
-    let (socket, hs) = connect_with_timeout(&invite, &nickname, password.as_deref()).await?;
+    let identity_store = store.clone();
+    let identity = tokio::task::spawn_blocking(move || identity_store.map(|s| s.device_identity()).transpose())
+        .await.map_err(|e| e.to_string())??;
+    let tls = build_tls_client_config_with_identity(&invite.fp, identity.as_ref())?;
+    let (socket, hs) = connect_with_timeout(tls.clone(), &invite, &nickname, password.as_deref()).await?;
     let (out_tx, out_rx) = mpsc::unbounded_channel();
     let (shutdown_tx, _) = watch::channel(false);
     let initial_snap = RoomStateSnapshot {
@@ -303,6 +319,9 @@ pub async fn join_room_runtime<R: tauri::Runtime>(
     };
 
     let runtime = Arc::new(PeerRuntime {
+        device_fp: identity.map(|id| id.fingerprint_sha256),
+        friends: Default::default(),
+        store, tls,
         password,
         incoming: StdMutex::new(None),
         activation_flushed: watch::channel(String::new()).0,
@@ -395,6 +414,7 @@ async fn supervise<R: tauri::Runtime>(
         drive_socket(&runtime, &app, socket, rx).await;
         if *runtime.shutdown_tx.borrow() { return; }
         runtime.incoming.lock().unwrap().take();
+        *runtime.friends.lock().unwrap() = Default::default();
         runtime.outbound.lock().unwrap().tx = None;
         let snapshot = {
             let mut state = runtime.state.write().await;
@@ -415,7 +435,7 @@ async fn supervise<R: tauri::Runtime>(
                 _ = runtime.retry.notified() => {}
             }
             let nick = runtime.outbound.lock().unwrap().nickname.clone();
-            match connect_with_timeout(&invite, &nick, runtime.password.as_deref()).await {
+            match connect_with_timeout(runtime.tls.clone(), &invite, &nick, runtime.password.as_deref()).await {
                 Ok((next, hs)) => {
                     socket = next;
                     let (tx, next_rx) = mpsc::unbounded_channel();
@@ -562,6 +582,9 @@ async fn handle_peer_incoming<R: tauri::Runtime>(
             let mut snap = runtime.state.write().await;
             snap.host_instance_id = host_instance_id;
             emit_state(app, &snap);
+        }
+        "friend_req" | "friend_resp" => {
+            let _ = runtime.receive_friend(app, &env).await;
         }
         "handover_req" => {
             if let Ok(req) = serde_json::from_value::<Request>(env.payload) {

@@ -14,7 +14,7 @@ param(
 $ErrorActionPreference = 'Stop'
 if (-not $ExePath) {
     $release = Join-Path $PSScriptRoot '..\src-tauri\target\release'
-    foreach ($name in 'Rinco.exe','lan-voice.exe') {
+    foreach ($name in 'rinco.exe','Rinco.exe','lan-voice.exe') {
         $candidate = Join-Path $release $name
         if (Test-Path -LiteralPath $candidate -PathType Leaf) { $ExePath = $candidate; break }
     }

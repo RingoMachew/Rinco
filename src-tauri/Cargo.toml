@@ -1,12 +1,12 @@
 [package]
-name = "lan-voice"
+name = "rinco"
 version = "0.1.0"
-description = "LAN Voice - Stage 0 Technical Verification Prototype"
-authors = ["LAN Voice"]
+description = "Rinco — Private LAN & Virtual-LAN Voice Chat"
+authors = ["Rinco"]
 edition = "2021"
 
 [lib]
-name = "lan_voice_lib"
+name = "rinco_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

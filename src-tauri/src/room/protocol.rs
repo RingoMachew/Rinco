@@ -7,7 +7,7 @@ use tauri::{AppHandle, Emitter};
 use uuid::Uuid;
 
 pub const PROTOCOL_VERSION: u8 = 1;
-pub const CAPABILITIES: [&str; 2] = ["voice_mesh_v1", "host_handover_v1"];
+pub const CAPABILITIES: [&str; 3] = ["voice_mesh_v1", "host_handover_v1", "friends_v1"];
 pub const MAX_ROOM_MEMBERS: usize = 10;
 
 pub const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
@@ -45,6 +45,8 @@ impl SignalEnvelope {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PeerSummary {
+    #[serde(default)]
+    pub device_fp: Option<String>,
     pub peer_id: String,
     pub role: String,
     pub capabilities: Vec<String>,
@@ -189,4 +191,21 @@ pub struct MemberReportEvent {
     pub note: String,
     pub metrics: MemberReportMetrics,
     pub host_instance_id: String,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct FriendEvent {
+    pub host_instance_id: String,
+    pub request_id: String,
+    pub from: String,
+    pub from_nickname: String,
+    pub from_device_fp: String,
+    pub to: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accepted: Option<bool>,
+}
+
+pub fn emit_friend_event<R: tauri::Runtime>(app: &AppHandle<R>, event: &FriendEvent) -> Result<(), String> {
+    let name = if event.accepted.is_some() { "room://friend-response" } else { "room://friend-request" };
+    app.emit(name, event).map_err(|err| err.to_string())
 }

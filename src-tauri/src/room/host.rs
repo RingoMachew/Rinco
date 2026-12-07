@@ -9,7 +9,7 @@ use crate::network::{
     encode_invite, is_same_ipv4_subnet, list_ipv4_adapters, normalize_ipv4, InvitePayload,
 };
 use crate::security::{build_tls_server_config, load_or_create_identity, CertMode};
-use crate::storage::ChannelMode;
+use crate::storage::{ChannelMode, JsonFileStorage};
 use chrono::Utc;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
@@ -35,6 +35,7 @@ pub struct ConnectedPeer {
 }
 
 pub struct HostState {
+    pub friend_requests: super::friend_signaling::HostRequests,
     pub pending_handover: Option<super::handover::PendingHandover>,
     pub transferring: bool,
     pub max_members: usize,
@@ -46,6 +47,9 @@ pub struct HostState {
 }
 
 pub struct HostRuntime {
+    pub storage: Arc<JsonFileStorage>,
+    pub device_fp: String,
+    pub report_secret: Option<super::report::ReportSecret>,
     pub activated: watch::Sender<bool>,
     pub channel_id: String,
     pub host_instance_id: String,
@@ -67,6 +71,7 @@ impl HostRuntime {
     pub async fn try_register_peer(
         &self,
         peer_id: String,
+        device_fp: Option<String>,
         nickname: String,
         capabilities: Vec<String>,
         tx: mpsc::UnboundedSender<SignalEnvelope>,
@@ -88,6 +93,7 @@ impl HostRuntime {
             ConnectedPeer {
                 last_report: None,
                 summary: PeerSummary {
+                    device_fp,
                     peer_id,
                     role: "peer".to_string(),
                     capabilities,
@@ -158,6 +164,7 @@ impl HostRuntime {
         let mut st = self.state.write().await;
         let removed = st.peers.remove(peer_id).is_some();
         if removed {
+            st.friend_requests.forget(peer_id);
             st.generation += 1;
             st.mesh_reports.remove(peer_id);
             for list in st.mesh_reports.values_mut() {
@@ -274,6 +281,7 @@ impl HostRuntime {
         let st = self.state.read().await;
         let (host_name, host_muted, host_deafened) = st.local_profile.clone();
         let mut peers = vec![PeerSummary {
+            device_fp: Some(self.device_fp.clone()),
             peer_id: self.local_peer_id.clone(),
             role: "host".to_string(),
             capabilities: CAPABILITIES.iter().map(|s| s.to_string()).collect(),
@@ -383,7 +391,7 @@ impl HostRuntime {
 
 pub async fn start_host_runtime<R: tauri::Runtime>(
     app: AppHandle<R>,
-    data_dir: &Path,
+    storage: Arc<JsonFileStorage>,
     bind_ip: String,
     port: u16,
     cert_mode: CertMode,
@@ -403,6 +411,7 @@ pub async fn start_host_runtime<R: tauri::Runtime>(
         Some(_) => return Err("Invalid channel ID".into()),
         None => format!("ch_{}", hex::encode(&Uuid::new_v4().as_bytes()[..8])),
     };
+    let report_secret = super::report::ReportSecret::new(password.as_deref());
     let auth = Arc::new(RoomAuthenticator::new(password).await?);
     let rate_limiter = Arc::new(IpRateLimiter::new());
 
@@ -432,7 +441,17 @@ pub async fn start_host_runtime<R: tauri::Runtime>(
         None
     };
 
-    let identity = load_or_create_identity(cert_mode, data_dir, &[bind_ip.clone()])?;
+    let identity_store = storage.clone();
+    let san = bind_ip.clone();
+    let (device_fp, identity) = tokio::task::spawn_blocking(move || {
+        let device = identity_store.device_identity()?;
+        let device_fp = device.fingerprint_sha256.clone();
+        let identity = match cert_mode {
+            CertMode::PersistentDevice => device,
+            CertMode::Ephemeral => load_or_create_identity(cert_mode, Path::new("."), &[san])?,
+        };
+        Ok::<_,String>((device_fp, identity))
+    }).await.map_err(|e| e.to_string())??;
     let server_cfg = build_tls_server_config(&identity)?;
     let acceptor = TlsAcceptor::from(server_cfg);
 
@@ -463,6 +482,9 @@ pub async fn start_host_runtime<R: tauri::Runtime>(
     let (shutdown_tx, _) = watch::channel(false);
 
     let runtime = Arc::new(HostRuntime {
+        device_fp,
+        report_secret,
+        storage,
         activated: watch::channel(!promoting).0,
         channel_id,
         host_instance_id,
@@ -475,6 +497,7 @@ pub async fn start_host_runtime<R: tauri::Runtime>(
         auth,
         rate_limiter,
         state: RwLock::new(HostState {
+            friend_requests: Default::default(),
             pending_handover: None,
             transferring: false,
             max_members: clamped_max,
@@ -687,11 +710,13 @@ async fn handle_host_client<R: tauri::Runtime>(
         }
     };
 
-    handle_host_ws_stream(tls_stream, remote_addr, runtime, Some(app), shutdown_rx, auth_timeout)
+    let verified_client_fp = crate::security::extract_verified_client_fp(tls_stream.get_ref().1);
+    handle_host_ws_stream(verified_client_fp, tls_stream, remote_addr, runtime, Some(app), shutdown_rx, auth_timeout)
         .await;
 }
 
 pub(crate) async fn handle_host_ws_stream<S, R: tauri::Runtime>(
+    verified_client_fp: Option<String>,
     stream: S,
     remote_addr: SocketAddr,
     runtime: Arc<HostRuntime>,
@@ -745,7 +770,6 @@ pub(crate) async fn handle_host_ws_stream<S, R: tauri::Runtime>(
         }
     });
 
-    let mut report_secret = None;
     let mut registered_peer_id: Option<String> = None;
     let mut abort_tx_opt = Some(abort_tx);
     let auth_deadline = tokio::time::Instant::now() + auth_timeout;
@@ -925,10 +949,10 @@ pub(crate) async fn handle_host_ws_stream<S, R: tauri::Runtime>(
                 }
 
                 // 3. Verify room password if password_protected == true (no lock held!)
-                if runtime.auth.is_password_protected() {
+                if runtime.auth.is_password_protected() && !runtime.is_trusted_friend(verified_client_fp.as_deref()).await {
                     let candidate_pwd = env.payload.get("password").and_then(|v| v.as_str());
                     match runtime.auth.verify_password(candidate_pwd).await {
-                        Ok(()) => { report_secret = super::report::ReportSecret::new(candidate_pwd); }
+                        Ok(()) => {}
                         Err(AuthReject::ServerBusy) => {
                             log_host(
                                 app.as_ref(),
@@ -997,6 +1021,7 @@ pub(crate) async fn handle_host_ws_stream<S, R: tauri::Runtime>(
                 if let Err(err_msg) = runtime
                     .try_register_peer(
                         assigned_peer_id.clone(),
+                        verified_client_fp.clone(),
                         nickname,
                         caps.clone(),
                         out_tx.clone(),
@@ -1059,9 +1084,14 @@ pub(crate) async fn handle_host_ws_stream<S, R: tauri::Runtime>(
                     runtime.handover_response(id, &env, app.as_ref()).await;
                 }
             }
+            "friend_req" | "friend_resp" => {
+                if let (Some(sender), Some(app)) = (registered_peer_id.as_deref(), app.as_ref()) {
+                    let _ = runtime.route_friend(app, sender, &env).await;
+                }
+            }
             "member_report" => {
                 if let (Some(sender), Some(app)) = (registered_peer_id.as_deref(), app.as_ref()) {
-                    super::report::receive(&runtime, app, sender, &env.payload, report_secret.as_ref()).await;
+                    super::report::receive(&runtime, app, sender, &env.payload, runtime.report_secret.as_ref()).await;
                 }
             }
             "profile_update" => {
@@ -1164,6 +1194,9 @@ mod tests {
     fn make_test_host() -> Arc<HostRuntime> {
         let (shutdown_tx, _) = watch::channel(false);
         Arc::new(HostRuntime {
+            storage: Arc::new(JsonFileStorage::new(Path::new(".")).unwrap()),
+            device_fp: "00".repeat(32),
+            report_secret: None,
             activated: watch::channel(true).0,
             channel_id: "ch_0123456789abcdef".to_string(),
             host_instance_id: "inst-test".to_string(),
@@ -1176,6 +1209,7 @@ mod tests {
             auth: Arc::new(RoomAuthenticator::passwordless()),
             rate_limiter: Arc::new(IpRateLimiter::new()),
             state: RwLock::new(HostState {
+                friend_requests: Default::default(),
                 pending_handover: None,
                 transferring: false,
                 max_members: 10,
@@ -1198,6 +1232,7 @@ mod tests {
             let res = host
                 .try_register_peer(
                     format!("peer-{:02}", i),
+                    None,
                     format!("玩家{}", i),
                     vec!["voice_mesh_v1".to_string()],
                     tx,
@@ -1212,6 +1247,7 @@ mod tests {
         let rejected = host
             .try_register_peer(
                 "peer-10".to_string(),
+                None,
                 "玩家10".to_string(),
                 vec!["voice_mesh_v1".to_string()],
                 tx10,
@@ -1237,6 +1273,7 @@ mod tests {
             let (tx, _rx) = mpsc::unbounded_channel();
             host.try_register_peer(
                 format!("peer-{:02}", i),
+                None,
                 "".to_string(),
                 vec!["voice_mesh_v1".to_string()],
                 tx,
@@ -1265,6 +1302,7 @@ mod tests {
                 let (tx, _rx) = mpsc::unbounded_channel();
                 h.try_register_peer(
                     format!("peer-{:02}", i),
+                    None,
                     format!("P{}", i),
                     vec!["voice_mesh_v1".to_string()],
                     tx,
@@ -1295,6 +1333,7 @@ mod tests {
 
         host.try_register_peer(
             "peer-a".to_string(),
+            None,
             "Alice".to_string(),
             vec!["voice_mesh_v1".to_string()],
             tx_a,
@@ -1305,6 +1344,7 @@ mod tests {
         .unwrap();
         host.try_register_peer(
             "peer-b".to_string(),
+            None,
             "Bob".to_string(),
             vec!["voice_mesh_v1".to_string()],
             tx_b,
@@ -1341,6 +1381,9 @@ mod tests {
                 .unwrap(),
         );
         Arc::new(HostRuntime {
+            storage: Arc::new(JsonFileStorage::new(Path::new(".")).unwrap()),
+            device_fp: "00".repeat(32),
+            report_secret: None,
             activated: watch::channel(true).0,
             channel_id: "ch_0123456789abcdef".to_string(),
             host_instance_id: "inst-test".to_string(),
@@ -1353,6 +1396,7 @@ mod tests {
             auth,
             rate_limiter: Arc::new(IpRateLimiter::new()),
             state: RwLock::new(HostState {
+                friend_requests: Default::default(),
                 pending_handover: None,
                 transferring: false,
                 max_members: 10,
@@ -1377,7 +1421,7 @@ mod tests {
         let server_task = tokio::spawn(async move {
             let (tcp, peer_addr) = listener.accept().await.unwrap();
             let rx = h.shutdown_tx.subscribe();
-            handle_host_ws_stream::<_, tauri::Wry>(tcp, peer_addr, h, None, rx, AUTH_TIMEOUT).await;
+            handle_host_ws_stream::<_, tauri::Wry>(None, tcp, peer_addr, h, None, rx, AUTH_TIMEOUT).await;
         });
 
         let tcp = TcpStream::connect(addr).await.unwrap();
@@ -1435,7 +1479,7 @@ mod tests {
         let server_task = tokio::spawn(async move {
             let (tcp, peer_addr) = listener.accept().await.unwrap();
             let rx = h.shutdown_tx.subscribe();
-            handle_host_ws_stream::<_, tauri::Wry>(tcp, peer_addr, h, None, rx, AUTH_TIMEOUT).await;
+            handle_host_ws_stream::<_, tauri::Wry>(None, tcp, peer_addr, h, None, rx, AUTH_TIMEOUT).await;
         });
 
         let tcp = TcpStream::connect(addr).await.unwrap();
@@ -1473,7 +1517,7 @@ mod tests {
         let server_task = tokio::spawn(async move {
             let (tcp, peer_addr) = listener.accept().await.unwrap();
             let rx = h.shutdown_tx.subscribe();
-            handle_host_ws_stream::<_, tauri::Wry>(tcp, peer_addr, h, None, rx, Duration::from_millis(150)).await;
+            handle_host_ws_stream::<_, tauri::Wry>(None, tcp, peer_addr, h, None, rx, Duration::from_millis(150)).await;
         });
 
         let tcp = TcpStream::connect(addr).await.unwrap();
@@ -1505,7 +1549,7 @@ mod tests {
         let server_task = tokio::spawn(async move {
             let (tcp, peer_addr) = listener.accept().await.unwrap();
             let rx = h.shutdown_tx.subscribe();
-            handle_host_ws_stream::<_, tauri::Wry>(tcp, peer_addr, h, None, rx, AUTH_TIMEOUT).await;
+            handle_host_ws_stream::<_, tauri::Wry>(None, tcp, peer_addr, h, None, rx, AUTH_TIMEOUT).await;
         });
 
         let tcp = TcpStream::connect(addr).await.unwrap();
@@ -1529,6 +1573,9 @@ mod tests {
     async fn make_subnet_test_host(allowed_subnet: Option<(Ipv4Addr, u8)>) -> Arc<HostRuntime> {
         let (shutdown_tx, _) = watch::channel(false);
         Arc::new(HostRuntime {
+            storage: Arc::new(JsonFileStorage::new(Path::new(".")).unwrap()),
+            device_fp: "00".repeat(32),
+            report_secret: None,
             activated: watch::channel(true).0,
             channel_id: "ch_0123456789abcdef".to_string(),
             host_instance_id: "inst-test".to_string(),
@@ -1541,6 +1588,7 @@ mod tests {
             auth: Arc::new(RoomAuthenticator::passwordless()),
             rate_limiter: Arc::new(IpRateLimiter::new()),
             state: RwLock::new(HostState {
+                friend_requests: Default::default(),
                 pending_handover: None,
                 transferring: false,
                 max_members: 10,
@@ -1567,13 +1615,14 @@ mod tests {
             let (tcp1, _) = listener.accept().await.unwrap();
             let rx1 = h.shutdown_tx.subscribe();
             let foreign_addr: SocketAddr = "192.168.1.99:50001".parse().unwrap();
-            handle_host_ws_stream::<_, tauri::Wry>(tcp1, foreign_addr, h.clone(), None, rx1, AUTH_TIMEOUT).await;
+            handle_host_ws_stream::<_, tauri::Wry>(None, tcp1, foreign_addr, h.clone(), None, rx1, AUTH_TIMEOUT).await;
 
             // 2. Same /8 IP 26.55.1.2 -> allowed
             let (tcp2, _) = listener.accept().await.unwrap();
             let rx2 = h.shutdown_tx.subscribe();
             let same_addr: SocketAddr = "26.55.1.2:50002".parse().unwrap();
             tokio::spawn(handle_host_ws_stream::<_, tauri::Wry>(
+                None,
                 tcp2,
                 same_addr,
                 h.clone(),
@@ -1587,6 +1636,7 @@ mod tests {
             let rx3 = h.shutdown_tx.subscribe();
             let loopback_addr: SocketAddr = "127.0.0.1:50003".parse().unwrap();
             tokio::spawn(handle_host_ws_stream::<_, tauri::Wry>(
+                None,
                 tcp3,
                 loopback_addr,
                 h,
@@ -1679,7 +1729,7 @@ mod tests {
             let (tcp, _) = listener.accept().await.unwrap();
             let rx = h.shutdown_tx.subscribe();
             let foreign_addr: SocketAddr = "192.168.1.99:50004".parse().unwrap();
-            handle_host_ws_stream::<_, tauri::Wry>(tcp, foreign_addr, h, None, rx, AUTH_TIMEOUT).await;
+            handle_host_ws_stream::<_, tauri::Wry>(None, tcp, foreign_addr, h, None, rx, AUTH_TIMEOUT).await;
         });
 
         let tcp = TcpStream::connect(addr).await.unwrap();

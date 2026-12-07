@@ -4,15 +4,17 @@ pub mod host;
 pub mod handover;
 pub mod protocol;
 mod report;
+pub mod friends;
+mod friend_signaling;
 
 pub use protocol::*;
 
-use client::{join_room_runtime, PeerRuntime};
+use client::{join_room_with_store, PeerRuntime};
 use host::{start_host_runtime, HostRuntime};
 use crate::security::CertMode;
 use crate::storage::ChannelMode;
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use crate::storage::JsonFileStorage;
 use std::sync::Arc;
 use tauri::AppHandle;
 use tokio::sync::Mutex;
@@ -25,14 +27,14 @@ enum ActiveSession {
 }
 
 pub struct RoomManager {
-    data_dir: PathBuf,
+    storage: Arc<JsonFileStorage>,
     session: Arc<Mutex<ActiveSession>>,
 }
 
 impl RoomManager {
-    pub fn new(data_dir: PathBuf) -> Self {
+    pub fn new(storage: Arc<JsonFileStorage>) -> Self {
         Self {
-            data_dir,
+            storage,
             session: Arc::new(Mutex::new(ActiveSession::Idle)),
         }
     }
@@ -105,7 +107,7 @@ impl RoomManager {
         self.stop_session(&app).await?;
         let (runtime, snap) = start_host_runtime(
             app,
-            &self.data_dir,
+            self.storage.clone(),
             bind_ip,
             port,
             cert_mode,
@@ -129,7 +131,7 @@ impl RoomManager {
         password: Option<String>,
     ) -> Result<RoomStateSnapshot, String> {
         self.stop_session(&app).await?;
-        let (runtime, snap) = join_room_runtime(app, invite_code, nickname, password).await?;
+        let (runtime, snap) = join_room_with_store(app, Some(self.storage.clone()), invite_code, nickname, password).await?;
         *self.session.lock().await = ActiveSession::Peer(runtime);
         Ok(snap)
     }
@@ -268,4 +270,17 @@ mod tests {
         assert_eq!(value["payload"]["channel_id"], "ch-1");
         assert_eq!(value["payload"]["host_instance_id"], "host-1");
     }
+}
+
+#[cfg(test)]
+fn test_store(app: &AppHandle<tauri::test::MockRuntime>) -> Arc<JsonFileStorage> {
+    use tauri::Manager;
+    struct Directory(std::path::PathBuf);
+    impl Drop for Directory {
+        fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+    }
+    let path = std::env::temp_dir().join(format!("rinco-room-test-{}", uuid::Uuid::new_v4()));
+    let store = Arc::new(JsonFileStorage::new(&path).unwrap());
+    app.manage(Directory(path));
+    store
 }

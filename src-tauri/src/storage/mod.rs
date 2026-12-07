@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex};
 use uuid::Uuid;
 mod sounds;
+pub mod friends;
+pub use friends::FriendRecord;
 pub const MAX_SOUND_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,6 +62,8 @@ fn default_playout_delay_ms() -> u32 {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
+    #[serde(default)]
+    pub allow_friends_password_bypass: bool,
     #[serde(default = "default_language")]
     pub language: String,
     #[serde(default = "default_true")]
@@ -140,6 +144,7 @@ impl Default for AppSettings {
             auto_mute_on_lock: true,
             max_room_members: 10,
             nickname: String::new(),
+            allow_friends_password_bypass: false,
             language: default_language(),
             sound_effects_enabled: true,
             custom_join_sound_name: None,
@@ -189,6 +194,23 @@ struct PersistedState {
 }
 
 pub trait StorageBackend: Send + Sync {
+    fn load_friends(&self) -> Result<Vec<FriendRecord>, String> {
+        Ok(Vec::new())
+    }
+    fn upsert_friend(&self, _fp: &str, _nickname: &str) -> Result<FriendRecord, String> {
+        Err("Friends unavailable".into())
+    }
+    fn update_friend(
+        &self,
+        _fp: &str,
+        _note: Option<String>,
+        _volume: Option<f32>,
+    ) -> Result<FriendRecord, String> {
+        Err("Friends unavailable".into())
+    }
+    fn remove_friend(&self, _fp: &str) -> Result<(), String> {
+        Err("Friends unavailable".into())
+    }
     fn load_settings(&self) -> Result<AppSettings, String>;
     fn save_settings(&self, settings: &AppSettings) -> Result<(), String>;
     fn load_recent_rooms(&self) -> Result<Vec<RecentRoom>, String>;
@@ -284,7 +306,11 @@ impl JsonFileStorage {
     }
 
     fn write_state_atomic_unlocked(&self, state: &PersistedState) -> Result<(), String> {
-        if let Some(parent) = self.path.parent() {
+        Self::write_json_atomic(&self.path, state)
+    }
+
+    fn write_json_atomic(path: &Path, state: &impl Serialize) -> Result<(), String> {
+        if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)
                 .map_err(|e| format!("创建父目录失败 ({}): {}", parent.display(), e))?;
         }
@@ -293,13 +319,13 @@ impl JsonFileStorage {
 
         let tmp_name = format!(
             "{}.tmp.{}",
-            self.path
+            path
                 .file_name()
                 .and_then(|n| n.to_str())
                 .unwrap_or("state.json"),
             Uuid::new_v4()
         );
-        let tmp_path = self.path.with_file_name(tmp_name);
+        let tmp_path = path.with_file_name(tmp_name);
 
         {
             let mut file = fs::File::create(&tmp_path)
@@ -310,12 +336,12 @@ impl JsonFileStorage {
                 .map_err(|e| format!("刷新临时文件到磁盘失败: {}", e))?;
         }
 
-        fs::rename(&tmp_path, &self.path).map_err(|e| {
+        fs::rename(&tmp_path, path).map_err(|e| {
             let _ = fs::remove_file(&tmp_path);
             format!(
                 "原子替换配置文件失败 ({} -> {}): {}",
                 tmp_path.display(),
-                self.path.display(),
+                path.display(),
                 e
             )
         })
@@ -323,6 +349,21 @@ impl JsonFileStorage {
 }
 
 impl StorageBackend for JsonFileStorage {
+    fn load_friends(&self) -> Result<Vec<FriendRecord>, String> {
+        self.read_friends()
+    }
+    fn upsert_friend(&self, fp: &str, nickname: &str) -> Result<FriendRecord, String> {
+        self.remember_friend(fp, nickname, false)
+    }
+    fn update_friend(&self, fp: &str, note: Option<String>, volume: Option<f32>) -> Result<FriendRecord, String> {
+        self.edit_friend(fp, note, volume)
+    }
+    fn remove_friend(&self, fp: &str) -> Result<(), String> {
+        self.mutate_friends(|rows| {
+            rows.retain(|r| r.device_fp != fp);
+            Ok(())
+        })
+    }
     fn load_settings(&self) -> Result<AppSettings, String> {
         Ok(self.read_state_unlocked()?.settings.sanitized())
     }

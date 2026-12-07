@@ -134,11 +134,9 @@
   - **诊断页一键速返房间**：通话期间顶栏显示 `Back to Voice Room`，临时房与持久化频道均可直返；
   - **多虚拟网卡识别泛化 + 冷开机测试修复**：覆盖 Radmin / Tailscale / ZeroTier / EasyTier / WireGuard / Wintun 且优先排序，同时修复 `audit_repro` 冷开机 `Instant` 下溢；`npm test` 58/58、`npm run build`、`cargo test --offline` 55/55（共 **113 项**）全绿。
 - [x] **WP-3D（中英文多语言切换 i18n — 已验收通过）**：落地零依赖强类型 `en` / `zh-CN` 字典层（`src/i18n/`），覆盖全部正式页面、弹窗、按钮、托盘与错误提示；支持侧栏 `中文 / EN` 一键热切换与 Settings 语言持久化（旧配置默认 `en`，`zh` / `zh-cn` 归一 `zh-CN`），通话中热切换绝不重建连接；`npm test` 60/60、`npm run build`、`cargo test --offline` 56/56（共 **116 项**）全绿。
-- [ ] **WP-3E（彻底改名 Rinco + 零服务器设备指纹好友系统 — 排期 WP-3D 后，方案已冻结）**：
-  - **彻底改名 Rinco**：`Cargo.toml`（`rinco` / `rinco_lib` → `rinco.exe`）、`package.json`（`rinco`）、`main.rs`、集成测试与压测脚本统一改名，**保留 `identifier: "com.rinco.app"`** 保护老用户数据与设备证书零丢失；
-  - **Optional mTLS 零依赖密码学身份验证**：基于现有 `rustls 0.23` + `PersistentDevice` 证书在 TLS 1.3 握手阶段验证客户端私钥签名，提取不可伪造的 256-bit `verified_client_fp`（向下兼容无证书旧客户端）；
-  - **好友名录与双向添加**：房内双向确认（`friend_req` / `friend_resp`，房主权威覆写身份）+ 房外 `rncf:` 好友名片码互加；持久化 `friends.json` 支持本地备注名、房内 `Friend` 徽标与**专属音量自动记忆（0–200%）**；
-  - **房主好友免密加入开关**：新增 `allow_friends_password_bypass`（默认关闭），开启时仅对 mTLS 验证通过且在房主好友列表中的成员跳过 Argon2id 密码校验；同步接入 WP-3D 双语词条。
+- [ ] **WP-3E（彻底改名 Rinco + 零服务器设备指纹好友系统 — 拆分为 WP-3E.1 / WP-3E.2）**：
+  - [x] **WP-3E.1（后端改名 + Optional mTLS + 好友存储、签名名片码与信令协议 — 已验收通过）**：`Cargo.toml` / `package.json` 统一更名 `rinco` / `rinco_lib` / `rinco.exe`（保留 `com.rinco.app`）；`security/mod.rs` 实现 TLS 1.3 `OptionalClientCertVerifier`（关闭 TLS 1.3 session tickets 确保每次连接实时验私钥）；落地 `storage/friends.rs`（`friends.json` 原子持久化）、`room/friends.rs`（带 ECDSA 签名的 `rncf:` 名片码防篡改）、`room/friend_signaling.rs`（房主权威覆写 + 120s 有效期 + 3s 冷却）与 `allow_friends_password_bypass` 实时免密校验；8 个新 IPC 就位，`npm test` 60/60、`npm run build`、`cargo test --offline` 62/62（共 **122 项**）全绿，产出 `rinco.exe`。
+  - [ ] **WP-3E.2（前端好友页面、房内双向添加、专属音量自动记忆、房主免密开关与双语接入 — 待签发）**：新增 `useFriends.ts`、`FriendsView.tsx`、房内成员卡片 `Friend` 徽标与 `Add Friend` / 轻量请求条、专属音量自动套用与防抖回写、房主免密开关及 `en` / `zh-CN` 双语词条。
 - [ ] **3–5 台真机（含低配机）实战游戏 1 小时压测**：监控 CPU、内存、游戏帧时间与网络抖动，彻底验证多路 UDP 语音流对游戏网络的影响（回应 #3 疑虑）。
 - [ ] **10 客户端实验负载压测（无 10 台真机时的标准解法）**：
   - **双机 1+9 跨 Radmin 等价压测法**：电脑 A（被测机）仅运行 **1 个真实客户端**（同时可开游戏测帧率与 CPU/内存）；电脑 B（压力发生器）多开 **5–9 个启用“虚拟合成音频源（Web Audio `OscillatorNode`/预录音频，不抢占麦克风）”的压测客户端**，经 Radmin VPN 连入同一房间。由于 Mesh 拓扑下被测机 A 承担的是 $N-1$ 条真实并发 WebRTC 连接与 9 路并发混音，**电脑 A 的 CPU/内存/网络包速率负载与真实 10 人开黑几乎 100% 等价**；
@@ -231,4 +229,5 @@
 | **2026-12-07** | 已推送 WP-3A + WP-3B 至 `origin/main`（`92b635d`）并签发 **WP-3C**；通过 `/grill-me` + `/plan` 敲定 **WP-3E（彻底改名 `rinco.exe` / `rinco_lib` 保留 `com.rinco.app` + 基于 TLS 1.3 Optional mTLS 的零服务器好友名录、双向加好友、`rncf:` 名片码、专属音量记忆与房主好友免密开关）** 实施计划，排期定为 `WP-3C → WP-3D（中英文 i18n）→ WP-3E`。 |
 | **2026-12-07** | 完成 **WP-3C（说话头像发光、内置+本地进场音效、频道删除、诊断页速返房间、多虚拟网卡识别与冷开机测试修复）验收通过**：新增 `storage/sounds.rs`（WAV/MP3 结构校验、≤2 MiB、双槽位原子替换）、`voice/soundEffects.ts`、`voice/speaking.ts`、`modals/SoundSettings.tsx`，`npm test` 58/58、`npm run build`、`cargo test --offline` 55/55（共 **113 项**）全绿。 |
 | **2026-12-07** | 已推送 WP-3C 至 `origin/main`（`6ea77e7`）；完成 **WP-3D（中英文多语言切换 i18n）验收通过**：新增零依赖强类型 `src/i18n/`（`en` / `zh-CN` 字典完整性与占位符一致校验）、Windows 托盘双语菜单与 Tooltip 同步、通话中侧栏与设置页热切换零断音回归，`npm test` 60/60、`npm run build`、`cargo test --offline` 56/56（共 **116 项**）全绿。 |
+| **2026-12-07** | 已推送 WP-3D 至 `origin/main`（`df46b2d`）；完成 **WP-3E.1（彻底改名 `rinco`/`rinco_lib`/`rinco.exe` + TLS 1.3 Optional mTLS + 好友存储、签名 `rncf:` 名片码与信令协议）验收通过**：零新增 Cargo 依赖，关闭 TLS 1.3 会话票据确保每次连接实时验私钥，新增 `tests/friends.rs` 4 项真实 mTLS/免密安全集成测试，`npm test` 60/60、`npm run build`、`cargo test --offline` 62/62（共 **122 项**）全绿。 |
 | **2026-12-05** | 纳入长期规划：在 V1.0 封板后的演进路线中新增「模式 A：WebRTC 原生穿透（轻量公网信令中继 + 可配置 STUN/TURN）」，与模式 0 并存并为 V1.5 移动端提供跨外网基础。 |

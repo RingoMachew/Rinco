@@ -2,7 +2,7 @@ use super::super::{client::join_room_runtime, host::start_host_runtime};
 use super::*;
 use crate::network::encode_invite;
 use serde_json::Value;
-use std::path::Path;
+
 use tauri::{
     test::{mock_app, MockRuntime},
     Listener,
@@ -28,7 +28,7 @@ async fn next(rx: &mut mpsc::UnboundedReceiver<Value>, status: &str) -> Value {
 async fn host(app: &AppHandle<MockRuntime>) -> Arc<HostRuntime> {
     start_host_runtime(
         app.clone(),
-        Path::new("."),
+        super::super::test_store(app),
         "127.0.0.1".into(),
         0,
         CertMode::Ephemeral,
@@ -55,7 +55,7 @@ async fn leaving_host_is_idle_while_two_members_continue_over_pinned_tls() {
 }
 
 async fn manage_host(old: &Arc<HostRuntime>) -> RoomManager {
-    let manager = RoomManager::new(".".into());
+    let manager = RoomManager::new(old.storage.clone());
     *manager.session.lock().await = ActiveSession::Host(old.clone());
     manager
 }
@@ -109,7 +109,7 @@ async fn transfer_three_members(stay: bool) {
         next(&mut b_events, "incoming_request").await["handover_id"],
         id
     );
-    let manager = RoomManager::new(".".into());
+    let manager = RoomManager::new(super::super::test_store(b.handle()));
     *manager.session.lock().await = ActiveSession::Peer(target);
     manager
         .accept_handover(
@@ -212,7 +212,7 @@ async fn invalid_responses_decline_and_bind_failure_preserve_original_room() {
     )
     .await
     .unwrap();
-    let manager = RoomManager::new(".".into());
+    let manager = RoomManager::new(super::super::test_store(b.handle()));
     *manager.session.lock().await = ActiveSession::Peer(target.clone());
     let id = original
         .request_handover(a.handle().clone(), target.local_peer_id(), false)

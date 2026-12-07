@@ -1,15 +1,17 @@
-use lan_voice_lib::network::{decode_invite, encode_invite, InvitePayload};
-use lan_voice_lib::room::auth::RoomAuthenticator;
-use lan_voice_lib::room::host::{HostRuntime, HostState};
-use lan_voice_lib::storage::{AppSettings, ChannelMode};
+use rinco_lib::network::{decode_invite, encode_invite, InvitePayload};
+use rinco_lib::room::auth::RoomAuthenticator;
+use rinco_lib::room::host::{HostRuntime, HostState};
+use rinco_lib::storage::{AppSettings, ChannelMode};
 use std::sync::Arc;
 use tokio::sync::{watch, Mutex, RwLock};
 // Crate-relative imports used by the unmodified room module in the lock probe.
-use lan_voice_lib::{network, security, storage};
+use rinco_lib::{network, security, storage};
 
 #[tokio::test]
 async fn shutdown_releases_tasks_mutex_before_waiting_on_state() {
     let host = HostRuntime {
+        report_secret: None, device_fp: "00".repeat(32),
+        storage: Arc::new(crate::storage::JsonFileStorage::new(::std::path::Path::new(".")).unwrap()),
         activated: watch::channel(true).0,
         channel_id: "audit".into(),
         host_instance_id: "host-instance".into(),
@@ -22,7 +24,7 @@ async fn shutdown_releases_tasks_mutex_before_waiting_on_state() {
         auth: Arc::new(RoomAuthenticator::passwordless()),
         rate_limiter: Default::default(),
         state: RwLock::new(HostState {
-            pending_handover: None, transferring: false,
+            friend_requests: Default::default(), pending_handover: None, transferring: false,
             max_members: 2,
             local_profile: ("host".into(), true, false),
             mesh_reports: Default::default(),
@@ -137,6 +139,9 @@ async fn room_manager_releases_session_mutex_before_pending_host_read() {
         include!("../src/room/mod.rs");
         pub async fn run() -> bool {
             let host = Arc::new(HostRuntime {
+                report_secret: None,
+                device_fp: "00".repeat(32),
+                storage: Arc::new(crate::storage::JsonFileStorage::new(::std::path::Path::new(".")).unwrap()),
                 activated: tokio::sync::watch::channel(true).0,
                 channel_id: "audit".into(), host_instance_id: "instance".into(),
                 local_peer_id: "host".into(), mode: ChannelMode::Ephemeral,
@@ -145,7 +150,7 @@ async fn room_manager_releases_session_mutex_before_pending_host_read() {
                 auth: Arc::new(auth::RoomAuthenticator::passwordless()),
                 rate_limiter: Default::default(),
                 state: tokio::sync::RwLock::new(host::HostState {
-                    pending_handover: None, transferring: false,
+                    friend_requests: Default::default(), pending_handover: None, transferring: false,
                     max_members: 2, local_profile: ("host".into(), true, false),
                     mesh_reports: Default::default(), peers: Default::default(),
                     generation: 1, last_rtt_ms: None,
@@ -153,7 +158,7 @@ async fn room_manager_releases_session_mutex_before_pending_host_read() {
                 tasks: Mutex::new(Vec::new()),
                 shutdown_tx: tokio::sync::watch::channel(false).0,
             });
-            let manager = RoomManager::new(PathBuf::new());
+            let manager = RoomManager::new(host.storage.clone());
             *manager.session.lock().await = ActiveSession::Host(host.clone());
             let state_writer = host.state.write().await;
             let mut send = Box::pin(manager.send_rtc_signal(

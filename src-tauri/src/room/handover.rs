@@ -334,7 +334,7 @@ impl RoomManager {
             if channel_id != request.channel_id || mode != request.mode || max_members != request.max_members {
                 return Err("Room parameters changed".into());
             }
-            let (host, _) = super::host::start_host_runtime(app.clone(), &self.data_dir, bind_ip, port, cert_mode,
+            let (host, _) = super::host::start_host_runtime(app.clone(), self.storage.clone(), bind_ip, port, cert_mode,
                 mode, max_members, nickname, password, strict, Some(channel_id)).await?;
             let result = async {
                 if peer.state.read().await.fingerprint.as_ref() == Some(&host.fingerprint) { return Err("The new host needs a different TLS identity".into()); }

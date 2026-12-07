@@ -13,6 +13,7 @@ export interface NetworkAdapterInfo {
 }
 
 export interface AppSettings {
+  allow_friends_password_bypass?: boolean;
   language: import("../i18n/translate").AppLanguage;
   sound_effects_enabled: boolean;
   custom_join_sound_name: string | null;
@@ -53,7 +54,27 @@ export interface RecentRoom {
   last_used_at: string;
 }
 
+export interface FriendRecord {
+  device_fp: string;
+  nickname: string;
+  note: string;
+  preferred_volume: number;
+  added_at: string;
+  last_seen_at: string | null;
+}
+export interface FriendRequestEvent {
+  host_instance_id: string;
+  request_id: string;
+  from: string;
+  from_nickname: string;
+  from_device_fp: string;
+  to: string;
+}
+export interface FriendResponseEvent extends FriendRequestEvent {
+  accepted: boolean;
+}
 export interface PeerSummary {
+  device_fp?: string | null;
   peer_id: string;
   role: string;
   capabilities: string[];

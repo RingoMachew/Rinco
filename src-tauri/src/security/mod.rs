@@ -170,14 +170,97 @@ pub fn load_or_create_identity(
     }
 }
 
+#[derive(Debug)]
+pub struct OptionalClientCertVerifier;
+
+impl rustls::server::danger::ClientCertVerifier for OptionalClientCertVerifier {
+    fn client_auth_mandatory(&self) -> bool {
+        false
+    }
+
+    fn root_hint_subjects(&self) -> &[rustls::DistinguishedName] {
+        &[]
+    }
+
+    fn verify_client_cert(
+        &self,
+        leaf: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        now: UnixTime,
+    ) -> Result<rustls::server::danger::ClientCertVerified, RustlsError> {
+        // Each self-issued device leaf is its own trust anchor. Room authorization
+        // uses its full fingerprint only after CertificateVerify succeeds.
+        if !intermediates.is_empty() {
+            return Err(RustlsError::General("Expected a device leaf".into()));
+        }
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(leaf.clone())?;
+        let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(
+            Arc::new(roots),
+            crypto_provider(),
+        )
+        .build()
+        .map_err(|e| RustlsError::General(e.to_string()))?;
+        verifier.verify_client_cert(leaf, intermediates, now)
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, RustlsError> {
+        verify_tls12_signature(
+            message,
+            cert,
+            dss,
+            &crypto_provider().signature_verification_algorithms,
+        )
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, RustlsError> {
+        verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &crypto_provider().signature_verification_algorithms,
+        )
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        crypto_provider()
+            .signature_verification_algorithms
+            .supported_schemes()
+    }
+}
+
+pub fn extract_verified_client_fp(conn: &rustls::ServerConnection) -> Option<String> {
+    if conn.is_handshaking() {
+        return None;
+    }
+    conn.peer_certificates()?
+        .first()
+        .map(|cert| compute_cert_fingerprint_hex(cert.as_ref()))
+}
+
 pub fn build_tls_server_config(identity: &DeviceIdentity) -> Result<Arc<ServerConfig>, String> {
     let provider = crypto_provider();
-    let cfg = ServerConfig::builder_with_provider(provider)
+    let mut cfg = ServerConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(|e| format!("配置 TLS 1.3 协议版本失败: {}", e))?
-        .with_no_client_auth()
-        .with_single_cert(vec![identity.cert_der.clone()], identity.key_der.clone_key())
+        .with_client_cert_verifier(Arc::new(OptionalClientCertVerifier))
+        .with_single_cert(
+            vec![identity.cert_der.clone()],
+            identity.key_der.clone_key(),
+        )
         .map_err(|e| format!("构建 TLS 服务端证书配置失败: {}", e))?;
+    // Every connection proves possession of its current device key.
+    cfg.send_tls13_tickets = 0;
     Ok(Arc::new(cfg))
 }
 
@@ -267,6 +350,13 @@ impl ServerCertVerifier for PinnedFingerprintVerifier {
 }
 
 pub fn build_tls_client_config(expected_fp_hex: &str) -> Result<Arc<ClientConfig>, String> {
+    build_tls_client_config_with_identity(expected_fp_hex, None)
+}
+
+pub fn build_tls_client_config_with_identity(
+    expected_fp_hex: &str,
+    identity: Option<&DeviceIdentity>,
+) -> Result<Arc<ClientConfig>, String> {
     let provider = crypto_provider();
     let verifier = Arc::new(PinnedFingerprintVerifier::from_hex(
         expected_fp_hex,
@@ -276,8 +366,14 @@ pub fn build_tls_client_config(expected_fp_hex: &str) -> Result<Arc<ClientConfig
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(|e| format!("配置客户端 TLS 1.3 版本失败: {}", e))?
         .dangerous()
-        .with_custom_certificate_verifier(verifier)
-        .with_no_client_auth();
+        .with_custom_certificate_verifier(verifier);
+    let mut cfg = match identity {
+        Some(id) => cfg
+            .with_client_auth_cert(vec![id.cert_der.clone()], id.key_der.clone_key())
+            .map_err(|e| format!("Invalid device identity: {e}"))?,
+        None => cfg.with_no_client_auth(),
+    };
+    cfg.resumption = rustls::client::Resumption::disabled();
     Ok(Arc::new(cfg))
 }
 
@@ -287,6 +383,26 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
     use tokio_rustls::{TlsAcceptor, TlsConnector};
+
+    #[tokio::test]
+    async fn optional_client_identity_is_verified_anew_on_each_tls13_connection() {
+        let server = generate_self_signed(CertMode::Ephemeral, &[]).unwrap();
+        let device = generate_self_signed(CertMode::PersistentDevice, &[]).unwrap();
+        let acceptor = TlsAcceptor::from(build_tls_server_config(&server).unwrap());
+        for identity in [Some(&device), None] {
+            let connector = TlsConnector::from(build_tls_client_config_with_identity(&server.fingerprint_sha256, identity).unwrap());
+            for _ in 0..2 {
+                let (client, host) = tokio::io::duplex(16 * 1024);
+                let (client, host) = tokio::join!(connector.connect("localhost".try_into().unwrap(), client), acceptor.accept(host));
+                let client = client.unwrap();
+                assert_eq!(client.get_ref().1.protocol_version(), Some(rustls::ProtocolVersion::TLSv1_3));
+                let host = host.unwrap();
+                let conn = host.get_ref().1;
+                assert_eq!(conn.handshake_kind(), Some(rustls::HandshakeKind::Full));
+                assert_eq!(extract_verified_client_fp(conn).as_deref(), identity.map(|d|d.fingerprint_sha256.as_str()));
+            }
+        }
+    }
 
     #[test]
     fn cert_modes_behave_as_expected() {

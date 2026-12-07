@@ -4,7 +4,7 @@ use tauri::{AppHandle, Emitter, Runtime};
 
 // A process-keyed comparison detects the room secret inside a short note
 // without retaining another plaintext password or invoking Argon2 for reports.
-pub(super) struct ReportSecret {
+pub struct ReportSecret {
     key: RandomState,
     len: usize,
     tag: u64,
@@ -180,7 +180,7 @@ mod tests {
         });
         let (host, _) = start_host_runtime(
             app.handle().clone(),
-            std::path::Path::new("."),
+            super::super::test_store(app.handle()),
             "127.0.0.1".into(),
             0,
             CertMode::Ephemeral,

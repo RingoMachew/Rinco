@@ -1,6 +1,6 @@
-use lan_voice_lib::room::{client::join_room_runtime, host::start_host_runtime};
-use lan_voice_lib::security::CertMode;
-use lan_voice_lib::storage::{AppSettings, ChannelMode, JsonFileStorage, StorageBackend};
+use rinco_lib::room::{client::join_room_runtime, host::start_host_runtime};
+use rinco_lib::security::CertMode;
+use rinco_lib::storage::{AppSettings, ChannelMode, JsonFileStorage, StorageBackend};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Barrier};
@@ -78,7 +78,7 @@ async fn shutdown_closes_the_inflight_reconnect_socket() {
     timeout(Duration::from_secs(10), async {
         let dir = Fixture::new();
         let app = tauri::test::mock_app();
-        let (host, _) = start_host_runtime(app.handle().clone(), &dir.0, "127.0.0.1".into(),
+        let (host, _) = start_host_runtime(app.handle().clone(), Arc::new(JsonFileStorage::new(&dir.0).unwrap()), "127.0.0.1".into(),
             0, CertMode::Ephemeral, ChannelMode::Ephemeral, 3, "Host".into(), None, true, None)
             .await.unwrap();
         let (peer, _) = join_room_runtime(app.handle().clone(), host.invite_code.clone(),

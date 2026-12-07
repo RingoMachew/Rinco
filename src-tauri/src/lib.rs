@@ -25,6 +25,73 @@ pub struct AppState {
     pub shortcuts: Arc<ShortcutManager>,
 }
 
+#[tauri::command]
+fn cmd_get_my_friend_card(state: State<'_, AppState>) -> Result<Value, String> {
+    let identity = state.storage.device_identity()?;
+    let code = room::friends::encode_card(&identity, &state.storage.load_settings()?.nickname)?;
+    Ok(serde_json::json!({ "device_fp": identity.fingerprint_sha256, "card": code }))
+}
+#[tauri::command]
+fn cmd_load_friends(state: State<'_, AppState>) -> Result<Vec<storage::FriendRecord>, String> {
+    state.storage.load_friends()
+}
+#[tauri::command]
+fn cmd_add_friend_by_card(
+    state: State<'_, AppState>,
+    card: String,
+) -> Result<storage::FriendRecord, String> {
+    room::friends::add_card(&state.storage, &card)
+}
+#[tauri::command]
+fn cmd_update_friend(
+    state: State<'_, AppState>,
+    device_fp: String,
+    note: Option<String>,
+    preferred_volume: Option<f32>,
+) -> Result<storage::FriendRecord, String> {
+    state
+        .storage
+        .update_friend(&device_fp, note, preferred_volume)
+}
+#[tauri::command]
+fn cmd_remove_friend(state: State<'_, AppState>, device_fp: String) -> Result<(), String> {
+    state.storage.remove_friend(&device_fp)
+}
+#[tauri::command]
+async fn cmd_send_friend_request(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    to: String,
+) -> Result<String, String> {
+    let env = room::SignalEnvelope::new("friend_req", serde_json::json!({"to":to}));
+    let id = env.id.clone();
+    state.room.friend_message(&app, env).await?;
+    Ok(id)
+}
+#[tauri::command]
+async fn cmd_respond_friend_request(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request_id: String,
+    to: String,
+    accepted: bool,
+) -> Result<(), String> {
+    state
+        .room
+        .friend_message(
+            &app,
+            room::SignalEnvelope::new(
+                "friend_resp",
+                serde_json::json!({"request_id":request_id, "to":to, "accepted":accepted}),
+            ),
+        )
+        .await
+}
+#[tauri::command]
+async fn cmd_set_friends_bypass(state: State<'_, AppState>, enabled: bool) -> Result<(), String> {
+    state.room.set_friends_bypass(enabled).await
+}
+
 fn to_security_cert_mode(mode: CertModeSetting) -> CertMode {
     match mode {
         CertModeSetting::Ephemeral => CertMode::Ephemeral,
@@ -323,7 +390,7 @@ pub fn run() {
                 JsonFileStorage::new(&data_dir)
                     .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?,
             );
-            let room = Arc::new(RoomManager::new(data_dir));
+            let room = Arc::new(RoomManager::new(storage.clone()));
             let shortcuts = Arc::new(ShortcutManager::default());
 
             let settings = storage.load_settings().unwrap_or_default();
@@ -342,6 +409,14 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            cmd_get_my_friend_card,
+            cmd_load_friends,
+            cmd_add_friend_by_card,
+            cmd_update_friend,
+            cmd_remove_friend,
+            cmd_send_friend_request,
+            cmd_respond_friend_request,
+            cmd_set_friends_bypass,
             cmd_get_stress_config,
             cmd_save_custom_sound,
             cmd_load_custom_sound,
