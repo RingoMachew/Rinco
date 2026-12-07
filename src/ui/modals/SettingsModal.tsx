@@ -1,3 +1,4 @@
+import type { Avatar } from "../../session/useAvatars";
 import { AvatarSettings } from "./AvatarSettings";
 import { useI18n } from "../../i18n";
 import { useEffect, useState } from "react";
@@ -20,6 +21,10 @@ import { THEME_OPTIONS, type RincoThemeId } from "../theme";
 type SettingsTab = "audio" | "appearance" | "network";
 
 interface SettingsModalProps {
+  initialTab?: SettingsTab;
+  avatar: Avatar | null;
+  avatarLoadFailed: boolean;
+  onAvatarChange: (image: Avatar | null) => void;
   friendBypass: FriendBypassProps;
   open: boolean;
   onClose: () => void;
@@ -44,6 +49,7 @@ interface SettingsModalProps {
 }
 
 export function SettingsModal({
+  initialTab = "audio", avatar, avatarLoadFailed, onAvatarChange,
   friendBypass,
   open,
   onClose,
@@ -66,6 +72,7 @@ export function SettingsModal({
 }: SettingsModalProps) {
   const { language, t } = useI18n();
   const [tab, setTab] = useState<SettingsTab>("audio");
+  useEffect(() => { if (open) setTab(initialTab); }, [open, initialTab]);
   const [shortcutDraft, setShortcutDraft] = useState(settings.mute_shortcut);
   const [shortcutFeedback, setShortcutFeedback] = useState<{
     ok: boolean;
@@ -350,7 +357,7 @@ export function SettingsModal({
 
             {tab === "appearance" && (
               <>
-                <AvatarSettings nickname={settings.nickname} />
+                <AvatarSettings nickname={settings.nickname} image={avatar} loadFailed={avatarLoadFailed} onChange={onAvatarChange} />
                 <label className="flex items-center justify-between text-sm">
                   {t("language")}
                   <select value={language} onChange={e => void onUpdateSettings({ language: e.target.value === "zh-CN" ? "zh-CN" : "en" })}

@@ -139,10 +139,11 @@ test("Quick Call omits the Trusted label when history contains only a blank valu
   assert.equal(Boolean(badge), false, "Trusted shown for a blank fingerprint");
 });
 
-test("deleting a dormant channel clears both stores, protects the active room and returns to Quick Call", async t => {
+test("deleting a dormant channel clears both stores, protects the active room and returns to Channels", async t => {
   const app = await handoverApp(t);
   const data = new Map();
   window.localStorage = { setItem: (key, value) => data.set(key, value), getItem: key => data.get(key) ?? null };
+  await act(async () => app.props(p => p.onSelectView).onSelectView({kind:"channels"}));
   await act(async () => app.props(p => p.onCreate).onCreate("Team", "", false, 0));
   const { channel, onDelete } = app.props(p => p.onDelete);
   const key = "rinco.local_channels.v1";
@@ -155,7 +156,7 @@ test("deleting a dormant channel clears both stores, protects the active room an
   await act(async () => app.props(p => p.onDelete).onDelete(channel.channelId));
   assert.deepEqual(app.calls.find(c => c.cmd === "cmd_remove_recent_room").args, { channelId: channel.channelId });
   assert.deepEqual(JSON.parse(data.get(key)), []);
-  assert.equal(app.props(p => p.activeView).activeView.kind, "quick-call");
+  assert.equal(app.props(p => p.activeView).activeView.kind, "channels");
 });
 
 test("diagnostics returns directly to either the active quick room or the active persistent channel", async t => {

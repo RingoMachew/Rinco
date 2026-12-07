@@ -48,6 +48,7 @@ test("starting a dormant channel preserves its ID and peers cache the broadcast 
   });
   const storage = new Map();
   window.localStorage = {setItem: (k,v) => storage.set(k,v), getItem: k => storage.get(k)};
+  await act(async () => app.props(p => p.onSelectView).onSelectView({kind:"channels"}));
   await act(async () => app.props(p => p.onCreate).onCreate("Team", "", false, 0));
   const dormant = app.props(p => p.onStartAsHost);
   assert.match(dormant.channel.channelId, /^ch_[0-9a-f]{16}$/);

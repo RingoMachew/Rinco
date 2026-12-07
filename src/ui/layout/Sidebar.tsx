@@ -1,12 +1,12 @@
+import { AvatarImage } from "../AvatarImage";
 import { useI18n } from "../../i18n";
 import { useEffect, useState } from "react";
-import type { NetworkAdapterInfo, RecentRoom, RoomStateSnapshot } from "../../session/types";
+import type { NetworkAdapterInfo, FriendRecord, RoomStateSnapshot } from "../../session/types";
 import {
   IconActivity,
   IconBolt,
   IconHash,
   IconPalette,
-  IconPlus,
   IconRefresh,
   IconSettings,
   IconUsers,
@@ -14,7 +14,8 @@ import {
 import { THEME_OPTIONS, type RincoThemeId } from "../theme";
 
 export type ActiveNavView =
-  | { kind: "friends" }
+  | { kind: "channels" }
+  | { kind: "friends"; focusedFriendFp?: string; focusSequence?: number }
   | { kind: "quick-call" }
   | { kind: "channel"; channelId: string }
   | { kind: "diagnostics" };
@@ -25,6 +26,8 @@ export interface LocalChannelItem {
   lastHostIp: string;
   lastPort: number;
   listenPort?: number;
+  maxMembers?: number;
+  passwordProtected?: boolean;
   inviteCode?: string;
 }
 
@@ -37,15 +40,19 @@ interface SidebarProps {
   onRefreshAdapters: () => void;
   roomState: RoomStateSnapshot;
   channels: LocalChannelItem[];
-  onOpenCreateChannel: () => void;
+  friends: FriendRecord[];
+  avatarSrc?: string;
+  onOpenAppearance: () => void;
   anomalyCount: number;
   nickname: string;
   onSaveNickname: (next: string) => void;
   themeId: RincoThemeId;
   onCycleTheme: () => void;
   onOpenSettings: () => void;
-  recentRooms?: RecentRoom[];
 }
+
+const navClass = (active: boolean) => "flex flex-1 items-center gap-2 rounded-lg px-2.5 py-2 text-[13px] font-medium " +
+  (active ? "bg-highest text-fg" : "text-fg-secondary hover:bg-elevated");
 
 export function Sidebar({
   friendRequestCount,
@@ -56,7 +63,7 @@ export function Sidebar({
   onRefreshAdapters,
   roomState,
   channels,
-  onOpenCreateChannel,
+  friends, avatarSrc, onOpenAppearance,
   anomalyCount,
   nickname,
   onSaveNickname,
@@ -66,6 +73,10 @@ export function Sidebar({
 }: SidebarProps) {
   const { t } = useI18n();
   const [query, setQuery] = useState("");
+  const [channelsOpen, setChannelsOpen] = useState(true);
+  const [friendsOpen, setFriendsOpen] = useState(false);
+  const [friendQuery, setFriendQuery] = useState("");
+  const friendTerm = friendQuery.trim().toLowerCase();
   const term = query.trim().toLowerCase();
   const visible = channels.filter(ch => ch.name.toLowerCase().includes(term) || ch.channelId.toLowerCase().includes(term));
   const [editingNick, setEditingNick] = useState(false);
@@ -99,21 +110,61 @@ export function Sidebar({
     <aside className="w-[224px] shrink-0 h-full bg-surface border-r border-border-subtle flex flex-col justify-between select-none">
       <div className="flex flex-col min-h-0 flex-1">
         <div className="px-4 pt-4 pb-3 border-b border-border-subtle space-y-2.5">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <img src="/rinco-icon.png" alt="Rinco" className="w-6 h-6 rounded-md object-cover" />
-              <span className="text-[15px] font-semibold tracking-tight text-fg">
-                Rinco
+      <div className="flex items-center justify-between gap-2">
+        <button aria-label={t("editAvatar")} onClick={onOpenAppearance} className="grid size-8 shrink-0 place-items-center rounded-full bg-highest">
+          <AvatarImage key={avatarSrc} src={avatarSrc} name={nickname || t("guest")} />
+        </button>
+        <div className="min-w-0 flex-1">
+          {editingNick ? (
+            <input
+              autoFocus
+              type="text"
+              value={nickInput}
+              maxLength={24}
+              onChange={(e) => setNickInput(e.target.value)}
+              onBlur={commitNickname}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") commitNickname();
+                if (e.key === "Escape") {
+                  setNickInput(nickname);
+                  setEditingNick(false);
+                }
+              }}
+              className="w-full px-2 py-1 text-[12px] rounded bg-elevated border border-accent text-fg focus:outline-none"
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={() => setEditingNick(true)}
+              title={t("clickToEditNickname")}
+              className="w-full flex items-center gap-2 px-1.5 py-1 rounded-md hover:bg-elevated transition-colors text-left"
+            >
+              <span className="text-[12px] font-medium text-fg truncate">
+                {nickname || t("guest")}
               </span>
-            </div>
-            {roomState.active && (
-              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-online-subtle text-online-text text-[10px] font-medium">
-                <span className="w-1.5 h-1.5 rounded-full bg-online animate-pulse" />
-                {t("live")}
-              </span>
-            )}
-          </div>
+            </button>
+          )}
+        </div>
 
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={onCycleTheme}
+            title={t("switchThemeName", { name: currentThemeLabel })}
+            className="w-7 h-7 rounded-md inline-flex items-center justify-center text-fg-secondary hover:text-fg hover:bg-elevated transition-colors"
+          >
+            <IconPalette size={15} />
+          </button>
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            title={t("settings")}
+            className="w-7 h-7 rounded-md inline-flex items-center justify-center text-fg-secondary hover:text-fg hover:bg-elevated transition-colors"
+          >
+            <IconSettings size={15} />
+          </button>
+        </div>
+      </div>
           <div className="flex items-center gap-1">
           <div
             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-elevated border border-border-subtle text-[11px] text-fg-secondary w-full truncate"
@@ -160,40 +211,16 @@ export function Sidebar({
                 <span className="w-2 h-2 rounded-full bg-online" />
               )}
             </button>
-            <button type="button" onClick={() => onSelectView({ kind: "friends" })}
-              className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-[13px] font-medium ${activeView.kind === "friends" ? "bg-highest text-fg" : "text-fg-secondary hover:bg-elevated"}`}>
-              <IconUsers size={15} /><span>{t("friends")}</span>
-              {friendRequestCount > 0 && <span className="ml-auto rounded-full bg-accent px-2 text-xs text-accent-on">{friendRequestCount}</span>}
-            </button>
-          </div>
-
-          <div className="space-y-1">
-            <div className="flex items-center justify-between px-2.5 pb-1">
-              <span className="text-[11px] font-semibold tracking-wider text-fg-muted uppercase">
-                {t("channels")}
-              </span>
-              <button
-                type="button"
-                onClick={onOpenCreateChannel}
-                title={t("manageChannels")}
-                className="w-5 h-5 inline-flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-elevated transition-colors"
-              >
-                <IconPlus size={13} />
-              </button>
+            <div className="flex gap-1">
+              <button className={navClass(activeView.kind === "channels")} onClick={() => onSelectView({kind:"channels"})}>
+                <IconHash size={15}/><span>{t("persistentChannels")}</span></button>
+              <button aria-label={t("channelShortcuts")} aria-expanded={channelsOpen} className="px-2" onClick={() => setChannelsOpen(!channelsOpen)}>{channelsOpen ? "▾" : "▸"}</button>
             </div>
-
-            {channels.length > 0 && <input type="search" aria-label={t("searchChannels")} placeholder={t("searchChannels")}
+            {channelsOpen && <div className="pl-3 space-y-1">
+            <input type="search" aria-label={t("searchChannels")} placeholder={t("searchChannels")}
               value={query} onChange={e => setQuery(e.target.value)}
-              className="w-full rounded-md border border-border-subtle bg-base px-2.5 py-1.5 text-xs" />}
-            {channels.length === 0 ? (
-              <button
-                type="button"
-                onClick={onOpenCreateChannel}
-                className="w-full px-2.5 py-2 rounded-lg border border-dashed border-border-subtle text-left text-[12px] text-fg-muted hover:text-fg-secondary hover:border-border-strong transition-colors"
-              >
-                {t("addALocalChannel")}
-              </button>
-            ) : visible.length === 0 ? (
+              className="w-full rounded-md border border-border-subtle bg-base px-2.5 py-1.5 text-xs" />
+            {visible.length === 0 ? (
               <p className="px-2.5 text-xs text-fg-muted">{t("noMatchingChannels")}</p>
             ) : (
               visible.map((ch) => {
@@ -240,6 +267,20 @@ export function Sidebar({
                 );
               })
             )}
+            </div>}
+            <div className="flex gap-1">
+              <button className={navClass(activeView.kind === "friends")} onClick={() => onSelectView({kind:"friends"})}>
+                <IconUsers size={15}/><span>{t("friends")}</span>{friendRequestCount > 0 && <span className="ml-auto text-accent">{friendRequestCount}</span>}</button>
+              <button aria-label={t("friendShortcuts")} aria-expanded={friendsOpen} className="px-2" onClick={() => setFriendsOpen(!friendsOpen)}>{friendsOpen ? "▾" : "▸"}</button>
+            </div>
+            {friendsOpen && <div className="pl-3 space-y-1">
+              <input type="search" aria-label={t("searchFriends")} placeholder={t("searchFriends")} value={friendQuery}
+                className="w-full rounded-md border border-border-subtle bg-base px-2.5 py-1.5 text-xs" onChange={e => setFriendQuery(e.target.value)}/>
+              {friends.filter(f => f.note.toLowerCase().includes(friendTerm) || f.nickname.toLowerCase().includes(friendTerm) ||
+                f.device_fp.toLowerCase().startsWith(friendTerm)).map(f => <button key={f.device_fp} className="block w-full truncate rounded px-2 py-1 text-left text-xs hover:bg-elevated"
+                  onClick={() => onSelectView({kind:"friends", focusedFriendFp:f.device_fp, focusSequence:activeView.kind === "friends" ? (activeView.focusSequence ?? 0) + 1 : 1})}>
+                  {f.note || f.nickname || f.device_fp.slice(0,12)}</button>)}
+            </div>}
           </div>
 
           <div className="space-y-1">
@@ -274,61 +315,22 @@ export function Sidebar({
         </nav>
       </div>
 
-      <div className="px-3 py-2.5 border-t border-border-subtle bg-surface flex items-center justify-between gap-2">
-        <div className="min-w-0 flex-1">
-          {editingNick ? (
-            <input
-              autoFocus
-              type="text"
-              value={nickInput}
-              maxLength={24}
-              onChange={(e) => setNickInput(e.target.value)}
-              onBlur={commitNickname}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") commitNickname();
-                if (e.key === "Escape") {
-                  setNickInput(nickname);
-                  setEditingNick(false);
-                }
-              }}
-              className="w-full px-2 py-1 text-[12px] rounded bg-elevated border border-accent text-fg focus:outline-none"
-            />
-          ) : (
-            <button
-              type="button"
-              onClick={() => setEditingNick(true)}
-              title={t("clickToEditNickname")}
-              className="w-full flex items-center gap-2 px-1.5 py-1 rounded-md hover:bg-elevated transition-colors text-left"
-            >
-              <span className="w-6 h-6 rounded-full bg-highest border border-border-strong text-[11px] font-semibold text-fg inline-flex items-center justify-center shrink-0 uppercase">
-                {(nickname || "G").slice(0, 1)}
+      <footer className="border-t border-border-subtle p-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <img src="/rinco-icon.png" alt="Rinco" className="w-6 h-6 rounded-md object-cover" />
+              <span className="text-[15px] font-semibold tracking-tight text-fg">
+                Rinco
               </span>
-              <span className="text-[12px] font-medium text-fg truncate">
-                {nickname || t("guest")}
+            </div>
+            {roomState.active && (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-online-subtle text-online-text text-[10px] font-medium">
+                <span className="w-1.5 h-1.5 rounded-full bg-online animate-pulse" />
+                {t("live")}
               </span>
-            </button>
-          )}
-        </div>
-
-        <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            onClick={onCycleTheme}
-            title={t("switchThemeName", { name: currentThemeLabel })}
-            className="w-7 h-7 rounded-md inline-flex items-center justify-center text-fg-secondary hover:text-fg hover:bg-elevated transition-colors"
-          >
-            <IconPalette size={15} />
-          </button>
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            title={t("settings")}
-            className="w-7 h-7 rounded-md inline-flex items-center justify-center text-fg-secondary hover:text-fg hover:bg-elevated transition-colors"
-          >
-            <IconSettings size={15} />
-          </button>
-        </div>
-      </div>
+            )}
+          </div>
+      </footer>
     </aside>
   );
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../../i18n";
 import type { FriendRecord } from "../../session/types";
 import type { FriendsState } from "../../session/useFriends";
@@ -18,13 +18,22 @@ export function FriendRequests({ model }: { model: FriendsState }) {
   </div>);
 }
 
-function FriendRow({ record, model }: { record: FriendRecord; model: FriendsState }) {
+function FriendRow({ record, model, focusSequence }: { focusSequence?: number; record: FriendRecord; model: FriendsState }) {
   const { t } = useI18n();
   const [note, setNote] = useState(record.note);
   const [confirm, setConfirm] = useState(false);
   useEffect(() => setNote(record.note), [record.note]);
   const name = record.note || record.nickname || record.device_fp.slice(0, 12);
-  return <li className={panel}>
+  const row = useRef<HTMLLIElement>(null);
+  const [highlight, setHighlight] = useState(false);
+  useEffect(() => {
+    if (!focusSequence) { setHighlight(false); return; }
+    row.current?.scrollIntoView({block:"center", behavior:"smooth"});
+    setHighlight(true);
+    const timer = setTimeout(() => setHighlight(false), 1600);
+    return () => clearTimeout(timer);
+  }, [focusSequence]);
+  return <li ref={row} className={panel + (highlight ? " ring-2 ring-accent" : "")}>
     <div className="flex items-center justify-between gap-3">
       <div className="min-w-0"><strong className="break-words">{name}</strong>
         {record.note && <span className="ml-2 text-xs text-fg-muted">{record.nickname}</span>}
@@ -53,7 +62,7 @@ function FriendRow({ record, model }: { record: FriendRecord; model: FriendsStat
   </li>;
 }
 
-export function FriendsView({ model }: { model: FriendsState }) {
+export function FriendsView({ model, focusedFriendFp, focusSequence }: { focusedFriendFp?: string; focusSequence?: number; model: FriendsState }) {
   const { t } = useI18n();
   const [input, setInput] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -108,7 +117,7 @@ export function FriendsView({ model }: { model: FriendsState }) {
         <button className={button} onClick={() => { void model.refresh(); void model.refreshCard(); }}>{t("refresh")}</button>
       </div>
       {model.friends.length ? <ul className="grid gap-3 md:grid-cols-2">
-        {model.friends.map(record => <FriendRow key={record.device_fp} record={record} model={model} />)}
+        {model.friends.map(record => <FriendRow key={record.device_fp} record={record} model={model} focusSequence={record.device_fp === focusedFriendFp ? focusSequence ?? 1 : undefined} />)}
       </ul> : <p className="text-sm text-fg-muted">{t("noFriends")}</p>}
     </div>
   </section>;

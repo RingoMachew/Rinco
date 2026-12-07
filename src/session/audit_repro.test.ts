@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
+import { mountScreens } from "./appTestHarness.mjs";
 import test from "node:test";
-import { act, createElement, Children, isValidElement } from "react";
+import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { buildSync } from "esbuild";
 import { useVoice } from "../voice/useVoice.ts";
 import { useSession } from "./useSession.ts";
 
@@ -50,62 +49,31 @@ test("a late join reply preserves a newer membership event", async (t) => {
   assert.equal(session.roomState.generation, 2);
 });
 
-function loadCreateModal() {
-  const compiled = buildSync({ entryPoints: ["src/ui/modals/CreateChannelModal.tsx"],
-    bundle: true, write: false, format: "cjs", platform: "node", packages: "external",
-    jsx: "automatic" });
-  const mod = { exports: {} };
-  new Function("module", "exports", "require", compiled.outputFiles[0].text)(
-    mod, mod.exports, createRequire(import.meta.url),
-  );
-  return mod.exports.CreateChannelModal;
-}
-
-function findControl(node, matches) {
-  if (!isValidElement(node)) return undefined;
-  if (matches(node.props)) return node.props;
-  return Children.toArray(node.props.children)
-    .map(child => findControl(child, matches)).find(Boolean);
-}
-
-test("cancel and reopen clears a revealed password draft", async (t) => {
-  const Modal = loadCreateModal();
-  let open = true;
-  let tree;
-  const render = mountProbe(t, () => {
-    tree = Modal({ open, busy: false, onClose() { open = false; }, onCreate: async () => {} });
-  });
-  await render();
-  const password = () => findControl(tree, p => p.placeholder === "Optional password");
-  await act(async () => {
-    password().onChange({ target: { value: "synthetic-draft" } });
-    findControl(tree, p => p.title === "Show password").onClick();
-  });
-  assert.equal(password().type, "text");
-  findControl(tree, p => p.children === "Cancel").onClick();
-  await render();
-  assert.equal(tree, null);
-  open = true;
-  await render();
-  assert.deepEqual({ visible: password().type === "text", length: password().value.length },
-    { visible: false, length: 0 });
+test("leaving Channels discards a revealed password draft", async t => {
+  const app = await mountScreens(t, ["ChannelsView","PasswordField"]);
+  const navigate = kind => act(async () => app.props(p => p.onSelectView).onSelectView({kind}));
+  await navigate("channels");
+  const pwd = () => app.find("PasswordField", p => p.placeholder === "Optional password");
+  await act(async () => pwd().onChange({target:{value:"draft"}}));
+  await act(async () => app.find("PasswordField", p => p.title === "Show password").onClick());
+  assert.equal(pwd().type, "text");
+  await navigate("quick-call");
+  await navigate("channels");
+  assert.equal(pwd().type, "password");
+  assert.equal(pwd().value, "");
 });
 
-test("the create button becomes disabled when busy reaches the form", async (t) => {
-  const Modal = loadCreateModal();
-  let busy = false;
-  let tree;
-  const render = mountProbe(t, () => {
-    tree = Modal({ open: true, busy, onClose() {}, onCreate: async () => {} });
-  });
-  await render();
-  const name = findControl(tree, p => p.placeholder === "e.g. mc-squad");
-  await act(async () => name.onChange({ target: { value: "audit" } }));
-  const submit = () => findControl(tree, p => p.type === "submit");
+test("the create button becomes disabled while hosting starts", async t => {
+  const result = Promise.withResolvers();
+  const app = await mountScreens(t, ["ChannelsView"], cmd =>
+    cmd === "cmd_list_adapters" ? [{ip:"127.0.0.1",is_up:true}] : cmd === "cmd_start_host" ? result.promise : []);
+  await act(async () => app.props(p => p.onSelectView).onSelectView({kind:"channels"}));
+  await act(async () => app.find("ChannelsView", p => p.placeholder === "e.g. mc-squad").onChange({target:{value:"Team"}}));
+  const submit = () => app.find("ChannelsView", p => p.type === "submit");
   assert.equal(submit().disabled, false);
-  busy = true;
-  await render();
+  await act(async () => app.find("ChannelsView", p => p.onSubmit).onSubmit({preventDefault(){}}));
   assert.equal(submit().disabled, true);
+  await act(async () => result.resolve(app.room));
 });
 
 async function handoverProbe(t, role = "peer") {

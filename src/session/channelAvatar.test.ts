@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { act } from "react";
-import { cropAvatar } from "./avatarCrop.ts";
+import { parseChannelInvitePaste, formatChannelInviteBundle } from "./channelInvite.ts";
+import { cropGeometry, cropAvatar } from "./avatarCrop.ts";
 import { component, event, mount, mountScreens } from "./appTestHarness.mjs";
 
 test("avatar cropping uses a centered square and reduces quality to the inclusive byte limit", async t => {
@@ -26,14 +27,70 @@ test("avatar cropping uses a centered square and reduces quality to the inclusiv
   await assert.rejects(cropAvatar(new File(["x"], "note", {type:"text/plain"})), /invalidAvatar/);
 });
 
+test("choosing a picture opens the cropper; cancel, save and reset update the idle profile correctly", async t => {
+  const app = await mountScreens(t, ["SettingsModal","AvatarSettings","AvatarCropModal"], cmd => {
+    if (cmd === "cmd_save_avatar") return {hash:"ab".repeat(32), mime:"image/webp", data_base64:"AAAA"};
+    return [];
+  });
+  globalThis.Image = class { naturalWidth = 900; naturalHeight = 600; async decode() {} };
+  t.after(() => {delete globalThis.Image;});
+  await act(async () => app.props(p => p.onOpenAppearance).onOpenAppearance());
+  const choose = () => act(async () => app.find("AvatarSettings", p => p.type === "file").onChange({
+    target:{files:[new File(["img"], "face.jpg", {type:"image/jpeg"})]}
+  }));
+  let draw;
+  document.createElement = () => ({getContext:() => ({drawImage:(...args) => {draw = args.slice(1);}}),
+    toDataURL:() => "data:image/webp;base64,AAAA"});
+  const key = key => act(async () => app.find("AvatarCropModal", p => p.onKeyDown).onKeyDown({
+    key,preventDefault(){}, stopPropagation(){}
+  }));
+  await choose();
+  await key("Escape");
+  assert.equal(app.calls.filter(c => c.cmd === "cmd_save_avatar").length,0);
+  await choose();
+  await act(async () => app.find("AvatarCropModal",p => p.type === "range").onChange({target:{value:"2"}}));
+  await key("ArrowRight");
+  await key("Enter");
+  assert.deepEqual(draw.slice(2), [300,300,0,0,128,128]);
+  assert.ok(draw[0] < 300);
+  assert.equal(app.props(p => p.onOpenAppearance).avatarSrc,"data:image/webp;base64,AAAA");
+  await act(async () => app.button("AvatarSettings","Restore default picture").onClick());
+  assert.equal(app.props(p => p.onOpenAppearance).avatarSrc,undefined);
+});
+
+test("both editable invite fields accept bundles, and room copy follows the room mode", async t => {
+  const app = await mountScreens(t, ["ChannelsView","ChannelJoinForm","VoiceRoomView"]);
+  const nav = view => act(async () => app.props(p => p.onSelectView).onSelectView(view));
+  const id = "ch_a0123456789bcdef", code = "lv1:Ab_cd";
+  await nav({kind:"channels"});
+  for (const predicate of [p => p["aria-label"] === "Channel ID", p => p.placeholder?.includes("lv2:")]) {
+    let prevented = false;
+    await act(async () => app.find("ChannelJoinForm",predicate).onPaste({preventDefault(){prevented = true;},
+      clipboardData:{getData:() => formatChannelInviteBundle(id,code)}}));
+    assert.ok(prevented);
+    assert.equal(app.find("ChannelJoinForm",p => p["aria-label"] === "Channel ID").value,id);
+    assert.equal(app.find("ChannelJoinForm",p => p.placeholder?.includes("lv2:")).value,code);
+  }
+  let copied;
+  Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async text => {copied = text;}}});
+  t.after(() => {delete navigator.clipboard;});
+  for (const mode of ["ephemeral","persistent"]) {
+    await event("room://state",{...app.room,mode,host_instance_id:mode,channel_name:"Team",channel_id:id,invite_code:code});
+    await nav(mode === "ephemeral" ? {kind:"quick-call"} : {kind:"channel",channelId:id});
+    await act(async () => app.button("VoiceRoomView",mode === "ephemeral" ? "Copy Invite" : "Copy ID & Invite").onClick());
+    assert.equal(copied,mode === "ephemeral" ? code : formatChannelInviteBundle(id,code));
+    await event("room://state",app.idle);
+  }
+});
+
 test("Quick Call and Join Channel route invites before joining and preserve the broadcast name", async t => {
   const records = ["persistent", "ephemeral"].map(mode => ({
     mode, channel_id: mode, invite_code: mode, last_used_at: new Date().toISOString(),
     host: "127.0.0.1", port: 42, trusted_fingerprints: [],
   }));
-  const app = await mountScreens(t, ["Sidebar", "QuickCallView", "CreateChannelModal"], (cmd, args) => {
+  const app = await mountScreens(t, ["Sidebar", "QuickCallView", "ChannelsView", "ChannelJoinForm", "PasswordField"], (cmd, args) => {
     if (cmd === "cmd_load_recent_rooms") return records;
-    if (cmd === "cmd_parse_invite") return { mode: args.inviteCode };
+    if (cmd === "cmd_parse_invite") return { mode: args.inviteCode, channel_id:"persistent" };
     if (cmd === "cmd_join_room") return {...app.room, role: "peer", channel_id: "persistent"};
     return [];
   });
@@ -44,20 +101,24 @@ test("Quick Call and Join Channel route invites before joining and preserve the 
   await input("QuickCallView", p => p.placeholder?.includes("lv2:"), "persistent");
   await act(async () => app.find("QuickCallView", p => p.onSubmit && !p.noValidate).onSubmit({preventDefault(){}}));
   assert.match(app.find("QuickCallView", p => p.role === "alert").children, /Join Channel/);
-  await act(async () => app.props(p => p.onOpenCreateChannel).onOpenCreateChannel());
-  const modal = "CreateChannelModal";
-  await act(async () => app.button(modal, "Join Channel").onClick());
+  await act(async () => app.button("Sidebar", "Persistent Channels").onClick());
+  const modal = "ChannelJoinForm";
+  await input(modal, p => p["aria-label"] === "Channel ID", "wrong");
   const submit = () => act(async () => app.find(modal, p => p.onSubmit).onSubmit({preventDefault(){}}));
   await input(modal, p => p.placeholder?.includes("lv2:"), "ephemeral");
   await submit();
   assert.match(app.find(modal, p => p.role === "alert").children, /Quick Call/);
   assert.equal(app.calls.filter(c => c.cmd === "cmd_join_room").length, 0);
   await input(modal, p => p.placeholder?.includes("lv2:"), "persistent");
-  await input(modal, p => p.type === "password", "secret");
+  await submit();
+  assert.match(app.find(modal, p => p.role === "alert").children, /does not match/);
+  assert.equal(app.calls.filter(c => c.cmd === "cmd_join_room").length, 0);
+  await input(modal, p => p["aria-label"] === "Channel ID", "persistent");
+  await input("PasswordField", p => p.type === "password", "secret");
   await submit();
   assert.equal(app.calls.find(c => c.cmd === "cmd_join_room").args.password, "secret");
   await event("room://state", {...app.room, role: "peer", channel_id: "persistent", channel_name: "Team Alpha"});
-  assert.equal(JSON.parse(saved.get("rinco.local_channels.v1"))[0].name, "Team Alpha");
+  assert.equal(JSON.parse(saved.get("rinco.local_channels.v1")).find(ch => ch.channelId === "persistent").name, "Team Alpha");
   for (const [query, visible] of [["ALPHA", true], ["no match", false], ["sist", true]]) {
     await input("Sidebar", p => p.type === "search", query);
     assert.equal(!!app.find("Sidebar", p => p.children === "Team Alpha"), visible);
@@ -123,4 +184,68 @@ test("an undecodable avatar renders the member initial", async t => {
   assert.equal(image.type, "img");
   await act(async () => image.props.onError());
   assert.equal(image.props.children, "B");
+});
+
+test("channel bundles accept localized labels and plain lines without changing token case", () => {
+  const id = "ch_0123456789abcdef", code = "lv2:aB-Z_23";
+  for (const raw of [formatChannelInviteBundle(id, code), id+"\r\n"+code,
+    "频道标识："+id+"\n邀请："+code, "Invite: "+code+"\nChannel ID: "+id]) {
+    assert.deepEqual(parseChannelInvitePaste(raw), {channelId:id, inviteCode:code});
+  }
+  assert.deepEqual(parseChannelInvitePaste("lv1:Ab_q"), {inviteCode:"lv1:Ab_q"});
+  assert.deepEqual(parseChannelInvitePaste(id), {channelId:id});
+});
+
+test("crop geometry keeps all four edges inside landscape, square and portrait sources", () => {
+  for (const [width,height] of [[640,480],[91,901],[257,257]]) {
+    for (const zoom of [-4,1,1.55,4,20]) {
+      const left = cropGeometry(width,height,{zoom,offsetX:1e6,offsetY:1e6});
+      const right = cropGeometry(width,height,{zoom,offsetX:-1e6,offsetY:-1e6});
+      assert.equal(left.zoom, Math.min(4,Math.max(1,zoom)));
+      assert.equal(left.side, Math.min(width,height)/left.zoom);
+      assert.ok(Math.abs(left.sx)+Math.abs(left.sy)<1e-8);
+      assert.ok(Math.abs(right.sx+right.side-width)+Math.abs(right.sy+right.side-height)<1e-8);
+    }
+  }
+});
+
+test("sidebar disclosure, friend focus, appearance and rejected dormant invites preserve a healthy call", async t => {
+  const id = "ch_0123456789abcdef", fp = "ab".repeat(32);
+  const app = await mountScreens(t, ["Sidebar","FriendsView","SettingsModal","DormantChannelView","ChannelJoinForm"], cmd => {
+    if (cmd === "cmd_load_recent_rooms") return [{mode:"persistent",channel_id:id, invite_code:"lv2:old"}];
+    if (cmd === "cmd_load_friends") return [{device_fp:fp, note:"Squad", nickname:"Alice", preferred_volume:1}];
+    if (cmd === "cmd_parse_invite") return {mode:"persistent",channel_id:"ch_ffffffffffffffff"};
+    return [];
+  });
+  const room = {...app.room,mode:"ephemeral"};
+  await event("room://state",room);
+  const pcs = [...app.connections];
+  const sidebar = pred => app.find("Sidebar",pred);
+  const click = el => act(async () => el.onClick());
+  const disclosure = name => sidebar(p => p["aria-label"] === name);
+  assert.equal(disclosure("Channel shortcuts")["aria-expanded"],true);
+  assert.equal(disclosure("Friend shortcuts")["aria-expanded"],false);
+  await click(disclosure("Channel shortcuts"));
+  await click(disclosure("Friend shortcuts"));
+  assert.equal(app.props(p => p.activeView).activeView.kind,"quick-call");
+  await click(app.button("Sidebar","Squad"));
+  assert.equal(app.props(p => p.focusedFriendFp).focusedFriendFp,fp);
+  await click(disclosure("Edit profile picture"));
+  assert.ok(app.find("SettingsModal",p => p.onChange && p.value === "en"));
+  await act(async () => app.props(p => p.initialTab).onClose());
+  await click(sidebar(p => p.title === "Settings"));
+  assert.equal(app.props(p => p.initialTab).initialTab,"audio");
+  await act(async () => app.props(p => p.initialTab).onClose());
+  await act(async () => app.props(p => p.onSelectView).onSelectView({kind:"channel",channelId:id}));
+  const form = pred => app.find("ChannelJoinForm",pred);
+  assert.equal(form(p => p.readOnly).value,id);
+  await act(async () => form(p => p.placeholder?.includes("lv2:")).onPaste({
+    preventDefault(){}, clipboardData:{getData:() => "ch_ffffffffffffffff\nlv2:wrong"}}));
+  assert.equal(form(p => p.readOnly).value,id);
+  assert.equal(form(p => p.placeholder?.includes("lv2:")).value,"lv2:wrong");
+  await act(async () => form(p => p.onSubmit).onSubmit({preventDefault(){}}));
+  assert.match(form(p => p.role === "alert").children,/does not match/);
+  assert.ok(!app.calls.some(c => c.cmd === "cmd_join_room"));
+  assert.deepEqual(app.connections,pcs);
+  assert.ok(pcs.length && pcs.every(pc => pc.connectionState !== "closed"));
 });

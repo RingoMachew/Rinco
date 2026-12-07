@@ -24,7 +24,8 @@ import {
   type ActiveNavView,
   type LocalChannelItem,
 } from "./layout/Sidebar";
-import { CreateChannelModal } from "./modals/CreateChannelModal";
+import { ChannelsView } from "./home/ChannelsView";
+import { avatarUrl, type Avatar } from "../session/useAvatars";
 import { OutputDeviceLostModal } from "./modals/OutputDeviceLostModal";
 import { SettingsModal } from "./modals/SettingsModal";
 import { VoiceRoomView } from "./room/VoiceRoomView";
@@ -229,7 +230,18 @@ export function RincoApp() {
   const [dismissedReport, setDismissedReport] = useState("");
   const [openReports, setOpenReports] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [createChannelOpen, setCreateChannelOpen] = useState(false);
+  const [initialTab, setInitialTab] = useState<"audio" | "appearance">("audio");
+  const [localAvatar, setLocalAvatar] = useState<Avatar | null>(null);
+  const [avatarLoadFailed, setAvatarLoadFailed] = useState(false);
+  const avatarEdited = useRef(false);
+  useEffect(() => {
+    let live = true;
+    void invoke<Avatar | null>("cmd_load_avatar").then(img => {
+      if (live && !avatarEdited.current && img?.hash) setLocalAvatar(img);
+    }).catch(() => { if (live && !avatarEdited.current) setAvatarLoadFailed(true); });
+    return () => { live = false; };
+  }, []);
+  const openSettings = (tab: "audio" | "appearance") => { setInitialTab(tab); setSettingsOpen(true); };
   const [localChannels, setLocalChannels] = useState<LocalChannelItem[]>(() =>
     loadLocalChannels(),
   );
@@ -254,6 +266,7 @@ export function RincoApp() {
       return existing ? previous.map(c => c.channelId === channelId ? updated : c) : [...previous, updated];
     });
   }, [roomState.active, roomState.mode, roomState.channel_id, roomState.channel_name, roomState.invite_code, roomState.listen_addr]);
+  const draftPasswords = useRef(new Map<string, string>());
   const latestChannels = useRef(localChannels);
   latestChannels.current = localChannels;
   const [isOnline, setIsOnline] = useState(() =>
@@ -370,6 +383,7 @@ export function RincoApp() {
     password: string,
     startImmediately: boolean,
     port: number,
+    maxMembers = settings.max_room_members,
   ) => {
     if (startImmediately) {
       if (!selectedIp) {
@@ -380,7 +394,7 @@ export function RincoApp() {
         port,
         settings.cert_mode,
         "persistent",
-        settings.max_room_members,
+        maxMembers,
         settings.nickname || stress?.nickname || undefined,
         password || undefined,
         settings.strict_subnet_only,
@@ -391,7 +405,7 @@ export function RincoApp() {
       const item: LocalChannelItem = {
         channelId: snap.channel_id,
         name: snap.channel_name || name,
-        listenPort: port,
+        listenPort: port, maxMembers, passwordProtected: !!password,
         lastHostIp: selectedIp,
         lastPort: parsePortFromListenAddr(snap.listen_addr),
         inviteCode: snap.invite_code ?? undefined,
@@ -403,10 +417,11 @@ export function RincoApp() {
       const item: LocalChannelItem = {
         channelId: id,
         name,
-        listenPort: port,
+        listenPort: port, maxMembers, passwordProtected: !!password,
         lastHostIp: selectedIp || "",
         lastPort: 0,
       };
+      if (password) draftPasswords.current.set(id, password);
       setLocalChannels(previous => [item, ...previous]);
       setActiveView({ kind: "channel", channelId: id });
     }
@@ -425,15 +440,16 @@ export function RincoApp() {
       channel.listenPort ?? 0,
       settings.cert_mode,
       "persistent",
-      settings.max_room_members,
+      channel.maxMembers ?? settings.max_room_members,
       settings.nickname || stress?.nickname || undefined,
       password || undefined,
       settings.strict_subnet_only,
       /^ch_[0-9a-f]{16}$/i.test(channel.channelId) ? channel.channelId : undefined,
       channel.name,
     );
+    draftPasswords.current.delete(channel.channelId);
     setLocalChannels(previous => [{
-      ...channel, channelId: snap.channel_id, name: snap.channel_name || channel.name,
+      ...channel, passwordProtected: !!password, channelId: snap.channel_id, name: snap.channel_name || channel.name,
       lastHostIp: selectedIp, lastPort: parsePortFromListenAddr(snap.listen_addr),
       inviteCode: snap.invite_code ?? channel.inviteCode,
     }, ...previous.filter(c => c.channelId !== channel.channelId && c.channelId !== snap.channel_id)]);
@@ -452,6 +468,16 @@ export function RincoApp() {
       settings.nickname || stress?.nickname || undefined,
       password || undefined,
     );
+  };
+
+  const deleteChannel = async (id: string) => {
+    if (!(await removeRecentRoom(id))) return;
+    const remaining = latestChannels.current.filter(channel => channel.channelId !== id);
+    try { window.localStorage.setItem(CHANNELS_STORAGE_KEY, JSON.stringify(remaining)); }
+    catch { setError(en.removeChannelFailed); return; }
+    draftPasswords.current.delete(id);
+    setLocalChannels(remaining);
+    setActiveView(view => view.kind === "channel" && view.channelId === id ? { kind: "channels" } : view);
   };
 
   const transferMessage = handoverState.statusMessage.startsWith("Migration failed. ")
@@ -534,13 +560,15 @@ export function RincoApp() {
         onRefreshAdapters={refreshAdapters}
         roomState={roomState}
         channels={mergedChannels}
-        onOpenCreateChannel={() => setCreateChannelOpen(true)}
+        friends={friends.friends}
+        avatarSrc={localAvatar ? avatarUrl(localAvatar) : undefined}
+        onOpenAppearance={() => openSettings("appearance")}
         anomalyCount={monitorSummary.anomalyCount}
         nickname={settings.nickname}
         onSaveNickname={(n) => void handleSaveNickname(n)}
         themeId={themeId}
         onCycleTheme={handleCycleTheme}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSettings={() => openSettings("audio")}
       />
 
       <main className="flex-1 flex flex-col min-w-0 min-h-0 relative bg-base">
@@ -573,7 +601,7 @@ export function RincoApp() {
               {inputDeviceLost && (
                 <button
                   type="button"
-                  onClick={() => setSettingsOpen(true)}
+                  onClick={() => openSettings("audio")}
                   className="px-2.5 py-1 rounded bg-warn/20 hover:bg-warn/30 border border-warn-border text-[11px] font-medium"
                 >
                   {t("selectMic")}
@@ -631,7 +659,13 @@ export function RincoApp() {
         )}
 
         <div className="flex-1 min-h-0">
-          {activeView.kind === "friends" ? <FriendsView model={friends} /> : activeView.kind === "diagnostics" ? (
+          {activeView.kind === "channels" ? <ChannelsView channels={mergedChannels} busy={busy}
+            activeId={roomState.active && roomState.mode === "persistent" ? roomState.channel_id : undefined}
+            selectedIp={selectedIp} adapters={adapters} maxMembers={settings.max_room_members} onRefreshAdapters={refreshAdapters}
+            onSelectAdapter={ip => void updateSettings({preferred_interface_ip:ip})}
+            onEnter={channelId => setActiveView({kind:"channel",channelId})} onStart={(channel) => handleStartChannelAsHost(channel, draftPasswords.current.get(channel.channelId) ?? "")}
+            onDelete={deleteChannel} onCreate={handleCreatePersistentChannel} onJoin={(code,pwd) => handleJoinInvite(code,pwd,false)}/>
+            : activeView.kind === "friends" ? <FriendsView model={friends} focusedFriendFp={activeView.focusedFriendFp} focusSequence={activeView.focusSequence}/> : activeView.kind === "diagnostics" ? (
             <DiagnosticsView reports={reports} openReports={openReports}
               onBackToRoom={() => {
                 if (roomState.active) setActiveView(roomState.mode === "persistent"
@@ -714,14 +748,9 @@ export function RincoApp() {
           ) : activeView.kind === "channel" && selectedChannel ? (
             <DormantChannelView
               key={selectedChannel.channelId}
-              onDelete={async (id) => {
-                if (!(await removeRecentRoom(id))) return;
-                const remaining = latestChannels.current.filter(channel => channel.channelId !== id);
-                try { window.localStorage.setItem(CHANNELS_STORAGE_KEY, JSON.stringify(remaining)); }
-                catch { setError(en.removeChannelFailed); return; }
-                setLocalChannels(remaining);
-                setActiveView(view => view.kind === "channel" && view.channelId === id ? { kind: "quick-call" } : view);
-              }}
+              onDelete={deleteChannel}
+              onJoin={(code, pwd) => handleJoinInvite(code, pwd, false)}
+              initialPassword={draftPasswords.current.get(selectedChannel.channelId)}
               channel={selectedChannel}
               busy={busy}
               onStartAsHost={handleStartChannelAsHost}
@@ -785,7 +814,8 @@ export function RincoApp() {
           }}
         />
       )}
-      <SettingsModal
+      <SettingsModal initialTab={initialTab} avatar={localAvatar} avatarLoadFailed={avatarLoadFailed}
+        onAvatarChange={img => {avatarEdited.current = true; setLocalAvatar(img); setAvatarLoadFailed(false);}}
         friendBypass={friendBypass}
         shortcutToggleCount={shortcutToggleCount}
         open={settingsOpen}
@@ -807,14 +837,6 @@ export function RincoApp() {
         onChangeOutputVolume={changeOutputVolume}
         onRefreshAdapters={refreshAdapters}
         onRefreshDevices={refreshDevices}
-      />
-
-      <CreateChannelModal
-        open={createChannelOpen}
-        busy={busy}
-        onClose={() => setCreateChannelOpen(false)}
-        onCreate={handleCreatePersistentChannel}
-        onJoin={(code, password) => handleJoinInvite(code, password, false)}
       />
 
       <OutputDeviceLostModal

@@ -1,3 +1,4 @@
+import { ChannelJoinForm } from "./ChannelJoinForm";
 import { useI18n, type TranslationKey } from "../../i18n";
 import { toFriendlyError } from "../../session/errorTranslator";
 import { useState } from "react";
@@ -5,6 +6,8 @@ import { IconEye, IconEyeOff, IconHash, IconLock, IconRadio, IconRefresh } from 
 import type { LocalChannelItem } from "../layout/Sidebar";
 
 interface DormantChannelViewProps {
+  initialPassword?: string;
+  onJoin: (code: string, password: string) => Promise<void>;
   channel: LocalChannelItem;
   busy: boolean;
   onDelete: (channelId: string) => Promise<void>;
@@ -15,12 +18,12 @@ interface DormantChannelViewProps {
 export function DormantChannelView({
   channel,
   busy,
-  onDelete,
+  onDelete, onJoin, initialPassword = "",
   onStartAsHost,
   onReconnectLastHost,
 }: DormantChannelViewProps) {
   const { language, t } = useI18n();
-  const [password, setPassword] = useState("");
+  const [password, setPassword] = useState(initialPassword);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [showPwd, setShowPwd] = useState(false);
@@ -109,7 +112,7 @@ export function DormantChannelView({
             <button
               type="button"
               disabled={busy || probing}
-              onClick={() => void onStartAsHost(channel, password)}
+              onClick={() => void onStartAsHost(channel, password).catch(() => {}) }
               className="flex-1 py-2 px-4 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-accent-on text-[13px] font-medium transition-colors"
             >
               {busy ? t("starting") : t("startAsHost")}
@@ -129,6 +132,7 @@ export function DormantChannelView({
             {t("dormantInviteHint")}
           </p>
         </div>
+        <div className="mx-auto mt-4 w-full max-w-md"><ChannelJoinForm lockedId={channel.channelId} busy={busy || probing} onJoin={onJoin}/></div>
       </div>
     </div>
   );

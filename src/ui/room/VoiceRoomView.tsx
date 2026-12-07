@@ -1,3 +1,4 @@
+import { formatChannelInviteBundle } from "../../session/channelInvite";
 import { AvatarImage } from "../AvatarImage";
 import { useI18n } from "../../i18n";
 import type { MemberReportEvent, MemberReportMetrics } from "../../session/types";
@@ -148,11 +149,17 @@ export function VoiceRoomView({
     [roomState, stats, adapters, networkStatus, language],
   );
 
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1600);
+    return () => clearTimeout(timer);
+  }, [copied]);
+
   const handleCopyInvite = async () => {
     if (!roomState.invite_code) return;
-    await navigator.clipboard.writeText(roomState.invite_code);
+    await navigator.clipboard.writeText(roomState.mode === "persistent"
+      ? formatChannelInviteBundle(roomState.channel_id, roomState.invite_code) : roomState.invite_code);
     setCopied(true);
-    window.setTimeout(() => setCopied(false), 1600);
   };
 
   const titleLabel =
@@ -264,7 +271,7 @@ export function VoiceRoomView({
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-elevated hover:bg-highest border border-border-subtle text-[12px] font-medium text-fg transition-colors"
             >
               {copied ? <IconCheck size={13} className="text-online" /> : <IconCopy size={13} />}
-              <span>{copied ? t("copied") : t("copyInvite")}</span>
+              <span>{copied ? t("copied") : t(roomState.mode === "persistent" ? "copyChannelInvite" : "copyInvite")}</span>
             </button>
           )}
 
