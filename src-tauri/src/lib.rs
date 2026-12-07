@@ -335,6 +335,31 @@ async fn cmd_stop_room(app: AppHandle, state: State<'_, AppState>) -> Result<(),
 }
 
 #[tauri::command]
+async fn cmd_start_audio_share(app: AppHandle, state: State<'_, AppState>, source: String, title: Option<String>) -> Result<(), String> {
+    state.room.request_audio_share(&app, Some(serde_json::json!({"source":source,"title":title}))).await
+}
+
+#[tauri::command]
+async fn cmd_stop_audio_share(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    state.room.request_audio_share(&app, None).await
+}
+
+#[tauri::command]
+async fn cmd_set_audio_share_policy(app: AppHandle, state: State<'_, AppState>, allow_all: bool, max_concurrent: usize) -> Result<(), String> {
+    state.room.manage_audio_share(&app, room::audio_share::Management::Policy(allow_all, max_concurrent)).await
+}
+
+#[tauri::command]
+async fn cmd_set_peer_audio_share_blocked(app: AppHandle, state: State<'_, AppState>, peer_id: String, blocked: bool) -> Result<(), String> {
+    state.room.manage_audio_share(&app, room::audio_share::Management::Block(peer_id, blocked)).await
+}
+
+#[tauri::command]
+async fn cmd_stop_peer_audio_share(app: AppHandle, state: State<'_, AppState>, peer_id: String) -> Result<(), String> {
+    state.room.manage_audio_share(&app, room::audio_share::Management::Stop(peer_id)).await
+}
+
+#[tauri::command]
 async fn cmd_set_max_members(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -503,6 +528,11 @@ pub fn run() {
             cmd_request_handover,
             cmd_accept_handover,
             cmd_reject_handover,
+            cmd_start_audio_share,
+            cmd_stop_audio_share,
+            cmd_set_audio_share_policy,
+            cmd_set_peer_audio_share_blocked,
+            cmd_stop_peer_audio_share,
             cmd_set_max_members,
             cmd_update_nickname,
             cmd_update_voice_state,

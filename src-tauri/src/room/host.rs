@@ -37,6 +37,7 @@ pub struct ConnectedPeer {
 }
 
 pub struct HostState {
+    pub audio_share: super::audio_share::AudioShareState,
     pub show_member_count: bool,
     pub avatars: super::avatar::HostAvatars,
     pub host_chat_window: super::chat::ChatWindow,
@@ -131,6 +132,7 @@ impl HostRuntime {
                 current_online
             ));
         }
+        st.audio_share.max_concurrent = st.audio_share.max_concurrent.min(new_max);
         st.max_members = new_max;
         Ok(new_max)
     }
@@ -174,6 +176,7 @@ impl HostRuntime {
         let removed = st.peers.remove(peer_id).is_some();
         st.prune_avatars();
         if removed {
+            st.audio_share.forget(peer_id);
             st.friend_requests.forget(peer_id);
             st.generation += 1;
             st.mesh_reports.remove(peer_id);
@@ -289,6 +292,10 @@ impl HostRuntime {
 
     pub async fn snapshot(&self) -> RoomStateSnapshot {
         let st = self.state.read().await;
+        self.snapshot_locked(&st)
+    }
+
+    fn snapshot_locked(&self, st: &HostState) -> RoomStateSnapshot {
         let (host_name, host_muted, host_deafened) = st.local_profile.clone();
         let mut peers = vec![PeerSummary {
             avatar_hash: st.avatars.local_hash.clone(),
@@ -305,9 +312,10 @@ impl HostRuntime {
         remote_peers.sort_by(|a, b| a.peer_id.cmp(&b.peer_id));
         peers.extend(remote_peers);
 
-        let mesh_warnings = Self::compute_mesh_warnings(&st, &peers);
+        let mesh_warnings = Self::compute_mesh_warnings(st, &peers);
 
         RoomStateSnapshot {
+            audio_share: st.audio_share.snapshot(),
             channel_name: self.channel_name.clone(),
             channel_avatar_hash: st.avatars.channel_hash.clone(),
             show_member_count: st.show_member_count,
@@ -335,11 +343,13 @@ impl HostRuntime {
     }
 
     pub async fn broadcast_room_state_opt<R: tauri::Runtime>(&self, app: Option<&AppHandle<R>>) {
-        let snap = self.snapshot().await;
+        let state = self.state.read().await;
+        let snap = self.snapshot_locked(&state);
         let env = SignalEnvelope::new(
             "room_state",
             json!({
                 "channel_id": snap.channel_id,
+                "audio_share": snap.audio_share,
                 "channel_name": snap.channel_name,
                 "channel_avatar_hash": snap.channel_avatar_hash,
                 "show_member_count": snap.show_member_count,
@@ -352,13 +362,11 @@ impl HostRuntime {
                 "mesh_warnings": snap.mesh_warnings,
             }),
         );
-        let senders: Vec<mpsc::UnboundedSender<SignalEnvelope>> = {
-            let st = self.state.read().await;
-            st.peers.values().map(|p| p.tx.clone()).collect()
-        };
-        for tx in senders {
-            let _ = tx.send(env.clone());
+        // Queue this exact snapshot before a later policy mutation can enqueue its revocations.
+        for peer in state.peers.values().filter(|p| p.chat_ready) {
+            let _ = peer.tx.send(env.clone());
         }
+        drop(state);
         if let Some(app_handle) = app {
             emit_state(app_handle, &snap);
         }
@@ -409,6 +417,7 @@ impl HostRuntime {
 
 #[derive(Default)]
 pub struct HostChannel {
+    pub audio_share: super::audio_share::AudioShareState,
     pub id: Option<String>,
     pub name: Option<String>,
     pub promoting: bool,
@@ -527,6 +536,7 @@ pub async fn start_host_runtime<R: tauri::Runtime>(
         auth,
         rate_limiter,
         state: RwLock::new(HostState {
+            audio_share: channel.audio_share.policy_only(clamped_max),
             show_member_count: channel.show_member_count.unwrap_or(true),
             avatars: super::avatar::HostAvatars::new(avatar, channel_avatar),
             host_chat_window: Default::default(),
@@ -642,6 +652,7 @@ pub async fn start_host_runtime<R: tauri::Runtime>(
                                         let _ = abort_tx.send(());
                                     }
                                     st.prune_avatars();
+                                    st.audio_share.forget(pid);
                                     st.mesh_reports.remove(pid);
                                     for list in st.mesh_reports.values_mut() {
                                         list.retain(|p| p != pid);
@@ -1178,6 +1189,14 @@ pub(crate) async fn handle_host_ws_stream<S, R: tauri::Runtime>(
                     }
                 }
             }
+            "audio_share_start" | "audio_share_stop" => {
+                if let Some(sender) = registered_peer_id.as_deref() {
+                    let start = (env.msg_type == "audio_share_start").then_some(&env.payload);
+                    if let Err(code) = runtime.share_request(app.as_ref(), sender, start).await {
+                        let _ = out_tx.send(SignalEnvelope::new("audio_share_err", json!({"code":code, "message":super::audio_share::error_message(&code)})));
+                    }
+                }
+            }
             "chat_msg" => {
                 if let Some(sender) = registered_peer_id.as_deref() {
                     let result = runtime.chat(app.as_ref(), sender, env.payload["text"].as_str().unwrap_or("")).await;
@@ -1307,6 +1326,7 @@ mod tests {
             auth: Arc::new(RoomAuthenticator::passwordless()),
             rate_limiter: Arc::new(IpRateLimiter::new()),
             state: RwLock::new(HostState {
+                audio_share: Default::default(),
                 show_member_count: true,
                 avatars: Default::default(),
                 host_chat_window: Default::default(),
@@ -1498,6 +1518,7 @@ mod tests {
             auth,
             rate_limiter: Arc::new(IpRateLimiter::new()),
             state: RwLock::new(HostState {
+                audio_share: Default::default(),
                 show_member_count: true,
                 avatars: Default::default(),
                 host_chat_window: Default::default(),
@@ -1694,6 +1715,7 @@ mod tests {
             auth: Arc::new(RoomAuthenticator::passwordless()),
             rate_limiter: Arc::new(IpRateLimiter::new()),
             state: RwLock::new(HostState {
+                audio_share: Default::default(),
                 show_member_count: true,
                 avatars: Default::default(),
                 host_chat_window: Default::default(),

@@ -61,6 +61,11 @@ export class VoiceEngine {
   }
   private readonly callbacks: VoiceEngineCallbacks;
   private readonly inputPipeline = new InputAudioPipeline();
+  private sharedTrack: MediaStreamTrack | null = null;
+  private shareCapable: Set<string> | null = null;
+  private activeSharers: Set<string> | null = null;
+  private shareVolumes = new Map<string, number>();
+  private shareMuted = new Set<string>();
   private sessions = new Map<string, PeerSession>();
   private signalingReconnecting = false;
 
@@ -127,6 +132,60 @@ export class VoiceEngine {
       `听筒状态切换: ${nextDeafened ? "DEAFENED (已屏蔽远端语音)" : "NORMAL"}`,
     );
     return this.deafened;
+  }
+
+  private applyShareOutput(id: string, session = this.sessions.get(id)) {
+    session?.setShareOutput(this.shareVolumes.get(id) ?? 1, this.shareMuted.has(id),
+      this.activeSharers === null || this.activeSharers.has(id));
+  }
+
+  public setShareMembers(capable: string[], active: string[]) {
+    const previous = this.shareCapable;
+    this.shareCapable = new Set(capable);
+    this.activeSharers = new Set(active);
+    for (const [id, session] of this.sessions) {
+      this.applyShareOutput(id, session);
+      const supported = this.shareCapable.has(id);
+      if (this.sharedTrack && supported !== (previous?.has(id) ?? true)) {
+        void session.setSharedAudioTrack(supported ? this.sharedTrack : null)
+          .catch(() => this.callbacks.onLog("warn", "voice", "Shared audio sender unavailable"));
+      }
+    }
+  }
+
+  public canShareTrack(track: MediaStreamTrack): boolean {
+    return track !== this.inputPipeline.processedTrack && track !== this.inputPipeline.rawTrack &&
+      track.kind === "audio" && track.readyState !== "ended";
+  }
+
+  public async setSharedAudioTrack(track: MediaStreamTrack | null) {
+    if (track && !this.canShareTrack(track)) throw new Error("invalid_share_request");
+    const old = this.sharedTrack;
+    this.sharedTrack = track;
+    if (old && old !== track) old.stop();
+    await Promise.all([...this.sessions].map(([id, session]) =>
+      session.setSharedAudioTrack(this.shareCapable && !this.shareCapable.has(id) ? null : track)));
+  }
+
+  public setPeerShareVolume(id: string, volume: number) {
+    const applied = clamp(volume, 0, 2, 1);
+    this.shareVolumes.set(id, applied);
+    this.applyShareOutput(id);
+    return applied;
+  }
+
+  public setPeerShareMuted(id: string, muted: boolean) {
+    if (muted) this.shareMuted.add(id);
+    else this.shareMuted.delete(id);
+    this.applyShareOutput(id);
+  }
+
+  private initializeShare(id: string, session: PeerSession) {
+    this.applyShareOutput(id, session);
+    if (this.sharedTrack && (!this.shareCapable || this.shareCapable.has(id))) {
+      void session.setSharedAudioTrack(this.sharedTrack)
+        .catch(() => this.callbacks.onLog("warn", "voice", "Shared audio sender unavailable"));
+    }
   }
 
   public setPeerVolume(peerId: string, volume: number): number {
@@ -459,7 +518,11 @@ export class VoiceEngine {
         session.dispose();
         this.sessions.delete(pid);
         this.rebuilds.delete(pid);
-        if (!targetSet.has(pid)) this.pendingPreSessionSignals.delete(pid);
+        if (!targetSet.has(pid)) {
+          this.pendingPreSessionSignals.delete(pid);
+          this.shareVolumes.delete(pid);
+          this.shareMuted.delete(pid);
+        }
         this.callbacks.onLog("info", "webrtc", `成员 ${pid} 已离开，销毁其 PeerSession`);
       }
     }
@@ -478,6 +541,7 @@ export class VoiceEngine {
       const session = new PeerSession(localPeerId, pid, generation, track, stream, this.peerHost(pid));
       session.setPeerVolume(this.peerVolumes.get(pid) ?? 1.0);
       this.sessions.set(pid, session);
+      this.initializeShare(pid, session);
       session.scheduleRecovery(8000);
 
       const buffered = this.pendingPreSessionSignals.get(pid);
@@ -535,6 +599,7 @@ export class VoiceEngine {
     const session = new PeerSession(old.localPeerId, peerId, 1, track, stream, this.peerHost(peerId));
     session.setPeerVolume(this.getPeerVolume(peerId));
     this.sessions.set(peerId, session);
+    this.initializeShare(peerId, session);
     session.scheduleRecovery(8000);
   }
 
@@ -712,6 +777,10 @@ export class VoiceEngine {
   }
 
   public disconnect(): void {
+    this.sharedTrack?.stop();
+    this.sharedTrack = null;
+    this.shareVolumes.clear();
+    this.shareMuted.clear();
     this.closePeerConnection();
     this.releaseInput();
   }

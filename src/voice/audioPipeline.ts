@@ -50,7 +50,18 @@ export function computeNormalizedAmplitude(
  * in an SDP string while preserving existing line endings (`\r\n` or `\n`) and other codecs.
  */
 export function mungeOpusLowLatencySdp(sdp: string, enabled: boolean): string {
-  if (!enabled || !sdp) return sdp;
+  let audioIndex = 0;
+  const sections = sdp.split(/(?=^m=)/m);
+  return sections.map(section => {
+    if (sections.length === 1 && !section.startsWith("m=")) return enabled ? mungeAudioSection(section, false) : section;
+    if (!section.startsWith("m=audio ")) return section;
+    audioIndex++;
+    if (audioIndex === 2 || (audioIndex === 1 && enabled)) return mungeAudioSection(section, audioIndex === 2);
+    return section;
+  }).join("");
+}
+
+function mungeAudioSection(sdp: string, share: boolean): string {
 
   const lineEnding = sdp.includes("\r\n") ? "\r\n" : "\n";
   const lines = sdp.split(/\r?\n/);
@@ -66,7 +77,9 @@ export function mungeOpusLowLatencySdp(sdp: string, enabled: boolean): string {
     return sdp;
   }
 
-  const desiredParams: Array<[string, string]> = [
+  const desiredParams: Array<[string, string]> = share ? [
+    ["stereo", "1"], ["sprop-stereo", "1"], ["maxaveragebitrate", "128000"], ["useinbandfec", "1"],
+  ] : [
     ["minptime", "10"],
     ["useinbandfec", "1"],
     ["stereo", "0"],
@@ -123,7 +136,7 @@ export function mungeOpusLowLatencySdp(sdp: string, enabled: boolean): string {
       const hasExistingFmtp = lines.some((l) => new RegExp(`^a=fmtp:${pt}\\s+`, "i").test(l));
       if (!hasExistingFmtp && !updatedFmtpPts.has(pt)) {
         updatedFmtpPts.add(pt);
-        outLines.push(`a=fmtp:${pt} minptime=10;useinbandfec=1;stereo=0`);
+        outLines.push(`a=fmtp:${pt} ${desiredParams.map(([k, v]) => k + "=" + v).join(";")}`);
       }
     }
   }

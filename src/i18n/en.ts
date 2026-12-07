@@ -1,4 +1,10 @@
 export const en = {
+  share_host_only: "Only the host can share audio.",
+  share_blocked: "The host has blocked your audio sharing.",
+  share_limit_reached: "All audio sharing slots are in use.",
+  invalid_share_request: "Audio sharing is unavailable for this request.",
+  share_host_stopped: "The host stopped your audio sharing.",
+  share_limit_reduced: "Your sharing slot was removed when the limit was reduced.",
   lowLatency: "Low latency",
   mediumLatency: "Moderate latency or reconnecting",
   channelHighLatency: "High latency or disconnected",

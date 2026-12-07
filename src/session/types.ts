@@ -91,7 +91,16 @@ export interface MeshIsolationWarning {
   peer_b_name: string;
 }
 
+export type AudioShareSource = "file" | "app";
+export interface AudioShareState {
+  allow_all: boolean;
+  max_concurrent: number;
+  blocked_peer_ids: string[];
+  active_sharers: {peer_id: string; source: AudioShareSource; title: string}[];
+}
+
 export interface RoomStateSnapshot {
+  audio_share?: AudioShareState;
   show_member_count?: boolean;
   channel_avatar_hash?: string | null;
   channel_name?: string | null;

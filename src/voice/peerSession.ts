@@ -7,6 +7,8 @@ import type {
 } from "../session/types";
 import { clamp, computeNormalizedAmplitude, mungeOpusLowLatencySdp } from "./audioPipeline.ts";
 
+import { SharePlayback } from "./sharePlayback.ts";
+
 type SinkCapableAudio = HTMLAudioElement & {
   setSinkId?: (sinkId: string) => Promise<void>;
 };
@@ -51,6 +53,11 @@ export class PeerSession {
   private readonly polite: boolean;
   private readonly host: PeerSessionHost;
   private sender: RTCRtpSender | null = null;
+  private shareSender: RTCRtpSender | null = null;
+  private sharePlayback?: SharePlayback;
+  private shareVolume = 1;
+  private shareMuted = false;
+  private shareAuthorized = true;
   private receiver: DelayHintReceiver | null = null;
   private peerVolume = 1.0;
 
@@ -161,6 +168,21 @@ export class PeerSession {
     };
 
     pc.ontrack = async (event) => {
+      // Unified Plan associates the microphone with the first audio m-line, even
+      // when ontrack events arrive in the opposite order or MIDs are non-numeric.
+      const audioMids = (pc.remoteDescription?.sdp ?? "").split(/(?=^m=)/m)
+        .filter(section => section.startsWith("m=audio "))
+        .map(section => /^a=mid:([^\s]+)/m.exec(section)?.[1]);
+      const mid = event.transceiver?.mid;
+      if (mid != null && audioMids.indexOf(mid) > 0) {
+        if (mid !== audioMids[1] || !this.remoteAudio) return;
+        this.sharePlayback?.dispose();
+        this.sharePlayback = new SharePlayback(this.host, () =>
+          this.host.getEffectiveOutputGain(this.shareAuthorized && !this.shareMuted ? this.shareVolume : 0));
+        try { await this.sharePlayback.attach(event.track); }
+        catch { this.host.onLog("warn", "voice", "Shared audio output unavailable"); }
+        return;
+      }
       const receiver = event.receiver as DelayHintReceiver | undefined;
       if (receiver) {
         this.receiver = receiver;
@@ -169,7 +191,8 @@ export class PeerSession {
 
       if (!this.remoteAudio) return;
       this.teardownRemotePipeline();
-      const rawRemoteStream = event.streams[0] || new MediaStream([event.track]);
+      const rawRemoteStream = event.streams[0]?.getAudioTracks()[0] === event.track && event.streams[0].getAudioTracks().length === 1
+        ? event.streams[0] : new MediaStream([event.track]);
 
       if (typeof AudioContext !== "undefined") {
         if (this.remoteDriverAudio) {
@@ -232,14 +255,11 @@ export class PeerSession {
   }
 
   private async setMungedLocalDescription(explicitDesc?: RTCSessionDescriptionInit): Promise<void> {
-    if (!this.host.isOpusLowLatency()) {
-      await this.pc.setLocalDescription(explicitDesc);
-      return;
-    }
+    const lowLatency = this.host.isOpusLowLatency();
 
     if (explicitDesc) {
       const munged = explicitDesc.sdp
-        ? { ...explicitDesc, sdp: mungeOpusLowLatencySdp(explicitDesc.sdp, true) }
+        ? { ...explicitDesc, sdp: mungeOpusLowLatencySdp(explicitDesc.sdp, lowLatency) }
         : explicitDesc;
       await this.pc.setLocalDescription(munged);
       return;
@@ -249,7 +269,7 @@ export class PeerSession {
       this.pc.signalingState === "have-remote-offer"
         ? await this.pc.createAnswer()
         : await this.pc.createOffer();
-    const mungedSdp = desc.sdp ? mungeOpusLowLatencySdp(desc.sdp, true) : desc.sdp;
+    const mungedSdp = desc.sdp ? mungeOpusLowLatencySdp(desc.sdp, lowLatency) : desc.sdp;
     await this.pc.setLocalDescription({ type: desc.type, sdp: mungedSdp });
   }
 
@@ -363,6 +383,21 @@ export class PeerSession {
     }
   }
 
+  public async setSharedAudioTrack(track: MediaStreamTrack | null) {
+    if (this.shareSender) {
+      await this.shareSender.replaceTrack(track);
+    } else if (track) {
+      this.shareSender = this.pc.addTrack(track, new MediaStream([track]));
+    }
+  }
+
+  public setShareOutput(volume: number, muted: boolean, authorized: boolean) {
+    this.shareVolume = volume;
+    this.shareMuted = muted;
+    this.shareAuthorized = authorized;
+    this.sharePlayback?.applyGain();
+  }
+
   public async replaceTrack(newTrack: MediaStreamTrack): Promise<void> {
     if (this.sender) {
       await this.sender.replaceTrack(newTrack);
@@ -380,6 +415,7 @@ export class PeerSession {
   }
 
   public applyOutputGain(): void {
+    this.sharePlayback?.applyGain();
     const effective = this.host.getEffectiveOutputGain(this.peerVolume);
     if (this.remoteGainNode) {
       this.remoteGainNode.gain.value = effective;
@@ -392,6 +428,7 @@ export class PeerSession {
   }
 
   public pauseOutput(): void {
+    this.sharePlayback?.pause();
     if (this.remoteGainNode) {
       this.remoteGainNode.gain.value = 0;
     }
@@ -407,6 +444,7 @@ export class PeerSession {
 
   public async resumeOutput(deviceId: string | null): Promise<void> {
     await this.setOutputDevice(deviceId);
+    await this.sharePlayback?.resume();
     this.applyOutputGain();
     if (this.remoteAudio) {
       if (this.remoteGainNode) {
@@ -421,6 +459,7 @@ export class PeerSession {
   }
 
   public async setOutputDevice(deviceId: string | null): Promise<void> {
+    await this.sharePlayback?.setSink(deviceId);
     if (!this.remoteAudio) return;
     if (typeof this.remoteAudio.setSinkId === "function") {
       await this.remoteAudio.setSinkId(deviceId ?? "");
@@ -618,6 +657,7 @@ export class PeerSession {
   }
 
   public dispose(): void {
+    this.sharePlayback?.dispose();
     this.clearIceRestartTimer();
     this.pendingIceCandidates = [];
     this.teardownRemotePipeline();

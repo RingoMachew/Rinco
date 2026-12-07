@@ -32,7 +32,7 @@ pub struct PeerRuntime {
     password: Option<String>,
     incoming: StdMutex<Option<(Request, tokio::time::Instant)>>,
     activation_flushed: watch::Sender<String>,
-    pub(super) committed: watch::Sender<String>,
+    pub(super) committed: watch::Sender<(String, Option<super::audio_share::AudioShareState>)>,
     local_peer_id: StdMutex<String>,
     pub state: RwLock<RoomStateSnapshot>,
     pub(super) chat_reply: StdMutex<Option<super::chat::PendingChat>>,
@@ -314,6 +314,7 @@ pub async fn join_room_with_store<R: tauri::Runtime>(
         channel_id: invite.channel_id.clone(),
         channel_name: None,
         channel_avatar_hash: None,
+        audio_share: Default::default(),
         show_member_count: true,
         host_instance_id: hs.host_instance_id,
         local_peer_id: hs.assigned_peer_id.clone(),
@@ -338,7 +339,7 @@ pub async fn join_room_with_store<R: tauri::Runtime>(
         password,
         incoming: StdMutex::new(None),
         activation_flushed: watch::channel(String::new()).0,
-        committed: watch::channel(String::new()).0,
+        committed: watch::channel((String::new(), None)).0,
         local_peer_id: StdMutex::new(hs.assigned_peer_id),
         state: RwLock::new(initial_snap.clone()),
         chat_reply: Default::default(),
@@ -473,6 +474,7 @@ async fn supervise<R: tauri::Runtime>(
                         state.host_instance_id = hs.host_instance_id;
                         state.password_protected = hs.password_protected;
                         state.signaling_reconnecting = false;
+                        state.audio_share = Default::default();
                         state.peers.clear(); // The following room_state owns the new membership.
                         state.generation = 0;
                         state.last_rtt_ms = None;
@@ -632,6 +634,12 @@ async fn handle_peer_incoming<R: tauri::Runtime>(
                 }
             }
         }
+        "audio_share_revoked" | "audio_share_err" => {
+            let (name, key) = if env.msg_type == "audio_share_err" { ("room://audio-share-error", "code") }
+                else { ("room://audio-share-revoked", "reason") };
+            let (host, peer) = { let snap = runtime.state.read().await; (snap.host_instance_id.clone(), snap.local_peer_id.clone()) };
+            let _ = tauri::Emitter::emit(app, name, json!({ (key):env.payload[key], "host_instance_id":host, "peer_id":peer }));
+        }
         "chat_msg" => {
             if let Ok(event) = serde_json::from_value::<super::ChatMessageEvent>(env.payload) {
                 if event.host_instance_id == runtime.state.read().await.host_instance_id {
@@ -712,6 +720,7 @@ async fn handle_peer_incoming<R: tauri::Runtime>(
             snap.channel_name = env.payload["channel_name"].as_str()
                 .map(|s| crate::storage::friends::clean_label(s, 256)).filter(|s| !s.is_empty());
             snap.generation = generation;
+            snap.audio_share = serde_json::from_value(env.payload["audio_share"].clone()).unwrap_or_default();
             snap.max_members = max_members;
             snap.password_protected = password_protected;
             snap.peers = peers;
@@ -761,7 +770,8 @@ async fn handle_peer_incoming<R: tauri::Runtime>(
         }
         "pong" => {
             if let Some(id) = env.payload["committed_handover_id"].as_str() {
-                runtime.committed.send_replace(id.to_string());
+                let policy = serde_json::from_value(env.payload["audio_share_policy"].clone()).ok();
+                runtime.committed.send_replace((id.to_string(), policy));
             }
             if let Some(ts) = env.payload.get("ts").and_then(|v| v.as_u64()) {
                 let now = Utc::now().timestamp_millis() as u64;

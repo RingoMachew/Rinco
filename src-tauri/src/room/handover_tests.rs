@@ -108,6 +108,10 @@ async fn transfer_three_members(stay: bool) {
     )
     .await
     .unwrap();
+    use super::super::audio_share::Management;
+    original.manage_audio_share(a.handle(), Management::Policy(true, 2)).await.unwrap();
+    original.manage_audio_share(a.handle(), Management::Block(observer.local_peer_id(), true)).await.unwrap();
+    original.request_audio_share(a.handle(), Some(json!({"source":"file"}))).await.unwrap();
     let id = original
         .request_handover(a.handle().clone(), target.local_peer_id(), stay)
         .await
@@ -117,6 +121,7 @@ async fn transfer_three_members(stay: bool) {
         id
     );
     let manager = RoomManager::new(super::super::test_store(b.handle()));
+    original.manage_audio_share(a.handle(), Management::Policy(false, 3)).await.unwrap();
     *manager.session.lock().await = ActiveSession::Peer(target);
     manager
         .accept_handover(
@@ -173,6 +178,10 @@ async fn transfer_three_members(stay: bool) {
         panic!("promotion missing")
     };
     assert_eq!(promoted.snapshot().await.channel_avatar_hash, Some(picture.hash));
+    let share = promoted.snapshot().await.audio_share;
+    assert!(!share.allow_all);
+    assert_eq!(share.max_concurrent, 3);
+    assert!(share.active_sharers.is_empty() && share.blocked_peer_ids.is_empty());
     assert!(!promoted.snapshot().await.show_member_count);
     assert_eq!(promoted.snapshot().await.channel_name.as_deref(), Some("TEST"));
     tokio::time::timeout(Duration::from_secs(3), async {
@@ -345,7 +354,7 @@ async fn handover_frames_require_a_completed_handshake() {
         let tx = chat_tx.clone();
         handle.listen("room://chat", move |_| { let _ = tx.send(()); });
     }
-    for kind in ["handover_req", "handover_ready", "member_report", "chat_msg", "avatar_put", "avatar_clear", "avatar_get"] {
+    for kind in ["handover_req", "handover_ready", "member_report", "chat_msg", "avatar_put", "avatar_clear", "avatar_get", "audio_share_start", "audio_share_stop"] {
         let tcp = tokio::net::TcpStream::connect(&old.listen_addr)
             .await
             .unwrap();

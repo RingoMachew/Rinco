@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useAudioShare } from "./useAudioShare.ts";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
@@ -85,6 +86,7 @@ export function useVoice(
       onLog("error", "voice", String(err)));
   }, [syntheticAudio, toneHz, onLog]);
 
+  const share = useAudioShare(engineRef.current, roomState);
   const deafenNextJoin = useRef(false);
   const refreshDevices = useCallback(async () => {
     try {
@@ -376,6 +378,7 @@ export function useVoice(
   }, []);
 
   return {
+    ...share,
     deafenNextJoin,
     muted,
     deafened,

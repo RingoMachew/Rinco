@@ -49,8 +49,12 @@ class FakePeerConnection {
     FakePeerConnection.instances.push(this);
   }
 
-  addTrack(_track: MediaStreamTrack, _stream: MediaStream) {
-    return { replaceTrack: async () => {} } as unknown as RTCRtpSender;
+  senders: {track: MediaStreamTrack | null; stream: MediaStream}[] = [];
+  addTrack(track: MediaStreamTrack, stream: MediaStream) {
+    const sender = { track: track as MediaStreamTrack | null, stream,
+      async replaceTrack(next: MediaStreamTrack | null) { this.track = next; } };
+    this.senders.push(sender);
+    return sender as unknown as RTCRtpSender;
   }
 
   restartIce() {
@@ -831,4 +835,54 @@ test("signaling outage keeps sessions and a new local identity consumes its earl
   assert.equal(FakePeerConnection.instances[2].remoteDescription?.sdp, "fresh");
   assert.equal(b.connectionState, "closed");
   assert.equal(c.connectionState, "closed");
+});
+
+test("dual audio SDP scopes reused Opus payload IDs and preserves voice preferences and video", () => {
+  const voice = "m=audio 9 RTP/AVP 111\r\na=rtpmap:111 opus/48000/2\r\n";
+  const video = "m=video 9 RTP/AVP 111\r\na=rtpmap:111 VP8/90000\r\na=fmtp:111 stereo=0\r\n";
+  const share = voice + "a=fmtp:111 stereo=0;maxaveragebitrate=32000\r\n";
+  for (const lowLatency of [false,true]) {
+    const result = mungeOpusLowLatencySdp(voice + video + share, lowLatency);
+    const [first, middle, second] = result.split(/(?=^m=)/m);
+    if (lowLatency) assert.match(first,/minptime=10;useinbandfec=1;stereo=0/);
+    else assert.equal(first,voice);
+    assert.equal(middle,video);
+    for (const parameter of ["stereo=1","sprop-stereo=1","maxaveragebitrate=128000","useinbandfec=1"])
+      assert.ok(second.includes(parameter));
+    assert.ok(!second.includes("stereo=0"));
+    assert.equal(mungeOpusLowLatencySdp(result,lowLatency),result);
+  }
+});
+
+test("sharing adds one sender per capable peer and replaces only its track across joins and stops", async t => {
+  const {fakeTrack} = setupGlobals(0);
+  const engine = new VoiceEngine({onStats(){},onLog(){}});
+  t.after(() => engine.dispose());
+  engine.setShareMembers(["b","c"],[]);
+  await engine.syncPeers("a",["b","legacy"],1,null);
+  const [b,legacy] = FakePeerConnection.instances;
+  b.connectionState = "connected";
+  const micSender = b.senders[0];
+  const track = () => Object.assign(new FakeTrack(), {kind:"audio"});
+  const first = track(), second = track();
+  await engine.setSharedAudioTrack(first);
+  assert.equal(b.senders[1].track,first);
+  assert.notEqual(b.senders[1].stream,micSender.stream);
+  assert.equal(legacy.senders.length,1);
+  await engine.syncPeers("a",["b","legacy","c"],2,null);
+  const c = FakePeerConnection.instances[2];
+  assert.equal(c.senders[1].track, first);
+  await engine.setSharedAudioTrack(second);
+  assert.equal(first.readyState,"ended");
+  assert.equal(b.senders.length,2);
+  assert.equal(c.senders[1].track,second);
+  await engine.setSharedAudioTrack(null);
+  assert.equal(second.readyState,"ended");
+  assert.equal(c.senders[1].track,null);
+  assert.equal(b.senders[1].track,null);
+  assert.equal(b.senders[0], micSender);
+  assert.equal(micSender.track, fakeTrack);
+  assert.equal(fakeTrack.readyState,"live");
+  assert.equal(b.connectionState,"connected");
+  assert.equal(FakePeerConnection.instances.length,3);
 });

@@ -321,6 +321,11 @@ export function useSession() {
     startHost,
     joinRoom,
     stopRoom,
+    setAudioSharePolicy: (allowAll: boolean, maxConcurrent: number) =>
+      invoke<void>("cmd_set_audio_share_policy", {allowAll, maxConcurrent}),
+    setPeerAudioShareBlocked: (peerId: string, blocked: boolean) =>
+      invoke<void>("cmd_set_peer_audio_share_blocked", {peerId, blocked}),
+    stopPeerAudioShare: (peerId: string) => invoke<void>("cmd_stop_peer_audio_share", {peerId}),
     retrySignaling: () => invoke<void>("cmd_retry_signaling").catch(err => setError(String(err))),
     setMaxMembers,
     updateNickname,

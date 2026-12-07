@@ -1,4 +1,4 @@
-use super::{host::HostRuntime, protocol::SignalEnvelope, ActiveSession, RoomManager};
+use super::{audio_share::AudioShareState, host::HostRuntime, protocol::SignalEnvelope, ActiveSession, RoomManager};
 use crate::{network::decode_invite, security::CertMode, storage::ChannelMode};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -17,6 +17,10 @@ pub struct PendingHandover {
     ready: Option<Migration>,
 }
 
+impl PendingHandover {
+    pub(super) fn is_committed(&self) -> bool { self.ready.is_some() }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Request {
     pub handover_id: String,
@@ -28,6 +32,8 @@ pub struct Request {
     pub mode: ChannelMode,
     pub max_members: usize,
     pub password_protected: bool,
+    #[serde(default)]
+    pub audio_share_policy: AudioShareState,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -107,6 +113,7 @@ impl RoomManager {
                 mode: host.mode,
                 max_members: st.max_members,
                 password_protected: host.auth.is_password_protected(),
+                audio_share_policy: st.audio_share.policy_only(st.max_members),
             };
             peer.tx
                 .send(SignalEnvelope::new("handover_req", json!(request)))
@@ -231,7 +238,7 @@ impl HostRuntime {
                 .tx
                 .send(SignalEnvelope::new(
                     "pong",
-                    json!({"committed_handover_id": id}),
+                    json!({"committed_handover_id": id, "audio_share_policy":st.audio_share.policy_only(st.max_members)}),
                 ))
                 .is_err()
         {
@@ -341,7 +348,7 @@ impl RoomManager {
             if mode == ChannelMode::Persistent {
                 peer.prepare_channel_picture(self.storage.clone(), channel_id.clone(), channel_picture).await?;
             }
-            let channel = super::host::HostChannel { id: Some(channel_id), name, promoting: true, show_member_count };
+            let channel = super::host::HostChannel { id: Some(channel_id), name, promoting: true, show_member_count, audio_share: request.audio_share_policy };
             let (host, _) = super::host::start_host_runtime(app.clone(), self.storage.clone(), bind_ip, port, cert_mode,
                 mode, max_members, nickname, password, strict, channel).await?;
             let result = async {
@@ -350,8 +357,12 @@ impl RoomManager {
                 peer.send_envelope(SignalEnvelope::new("handover_ready",json!({"handover_id":id,"invite_code":host.invite_code,
                     "activation_receipt":request.activation_receipt, "new_host_instance_id":host.host_instance_id,"password_required":host.auth.is_password_protected()})))?;
                 if request.activation_receipt {
-                    let _receipt = tokio::time::timeout(TIMEOUT, receipt.wait_for(|committed| committed == &id)).await
-                    .map_err(|_| "Transfer confirmation timed out")?.map_err(|_| "Host disconnected")?;
+                    let policy = tokio::time::timeout(TIMEOUT, receipt.wait_for(|(committed, _)| committed == &id)).await
+                        .map_err(|_| "Transfer confirmation timed out")?.map_err(|_| "Host disconnected")?.1.clone();
+                    if let Some(policy) = policy {
+                        let mut state = host.state.write().await;
+                        state.audio_share = policy.policy_only(state.max_members);
+                    }
                 } else {
                     tokio::time::sleep(Duration::from_millis(150)).await;
                 }

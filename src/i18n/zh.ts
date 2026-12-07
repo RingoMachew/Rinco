@@ -1,6 +1,12 @@
 import type { TranslationKey } from "./en.ts";
 
 export const zh: Record<TranslationKey, string> = {
+  share_host_only: "仅房主可共享音频。",
+  share_blocked: "房主已禁止你共享音频。",
+  share_limit_reached: "共享音频的名额已满。",
+  invalid_share_request: "当前请求无法启动共享音频。",
+  share_host_stopped: "房主已停止你的音频共享。",
+  share_limit_reduced: "并发上限已降低，你的共享已停止。",
   lowLatency: "低延迟",
   mediumLatency: "中延迟或重连中",
   channelHighLatency: "高延迟或连接异常",

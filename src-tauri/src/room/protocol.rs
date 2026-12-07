@@ -9,7 +9,7 @@ use uuid::Uuid;
 fn default_true() -> bool { true }
 
 pub const PROTOCOL_VERSION: u8 = 1;
-pub const CAPABILITIES: [&str; 5] = ["voice_mesh_v1", "host_handover_v1", "friends_v1", "room_chat_v1", "avatars_v1"];
+pub const CAPABILITIES: [&str; 6] = ["voice_mesh_v1", "host_handover_v1", "friends_v1", "room_chat_v1", "avatars_v1", "audio_share_v1"];
 pub const MAX_ROOM_MEMBERS: usize = 10;
 
 pub const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
@@ -72,6 +72,8 @@ pub struct MeshIsolationWarning {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RoomStateSnapshot {
+    #[serde(default)]
+    pub audio_share: super::audio_share::AudioShareState,
     #[serde(default)]
     pub channel_name: Option<String>,
     #[serde(default)]

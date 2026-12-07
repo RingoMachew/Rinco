@@ -1,0 +1,57 @@
+import type { PeerSessionHost } from "./peerSession.ts";
+
+/** A separate Web Audio destination keeps share gain and sink routing off the voice analyser. */
+export class SharePlayback {
+  private audio = document.createElement("audio");
+  private driver = document.createElement("audio");
+  private source?: MediaStreamAudioSourceNode;
+  private gain?: GainNode;
+  private closed = false;
+
+  constructor(host: PeerSessionHost, effectiveGain: () => number) {
+    this.host = host;
+    this.effectiveGain = effectiveGain;
+    this.driver.muted = true;
+  }
+  private readonly host: PeerSessionHost;
+  private readonly effectiveGain: () => number;
+
+  async attach(track: MediaStreamTrack) {
+    const stream = new MediaStream([track]);
+    const ctx = await this.host.ensureAudioContext();
+    if (this.closed) return;
+    this.driver.srcObject = stream;
+    void this.driver.play().catch(() => {});
+    this.source = ctx.createMediaStreamSource(stream);
+    this.gain = ctx.createGain();
+    const destination = ctx.createMediaStreamDestination();
+    this.source.connect(this.gain);
+    this.gain.connect(destination);
+    this.audio.srcObject = destination.stream;
+    this.applyGain();
+    await this.setSink(this.host.getOutputDeviceId());
+    if (!this.closed && !this.host.isOutputPausedByDeviceLoss()) await this.resume();
+  }
+
+  applyGain() {
+    if (this.gain) this.gain.gain.value = this.effectiveGain();
+  }
+  async setSink(id: string | null) {
+    await this.audio.setSinkId?.(id ?? "");
+  }
+  pause() {
+    if (this.gain) this.gain.gain.value = 0;
+    this.audio.pause();
+  }
+  async resume() {
+    this.applyGain();
+    if (!this.closed && this.audio.srcObject) await this.audio.play();
+  }
+  dispose() {
+    this.closed = true;
+    this.source?.disconnect();
+    this.gain?.disconnect();
+    this.audio.pause();
+    this.audio.srcObject = this.driver.srcObject = null;
+  }
+}

@@ -1,3 +1,4 @@
+pub mod audio_share;
 pub mod auth;
 pub mod avatar;
 pub mod chat;
@@ -73,6 +74,7 @@ impl RoomManager {
         emit_state(
             app,
             &RoomStateSnapshot {
+                audio_share: Default::default(),
                 active: false,
                 channel_name: None,
                 channel_avatar_hash: None,
@@ -124,7 +126,7 @@ impl RoomManager {
             nickname,
             password,
             strict_subnet_only,
-            host::HostChannel { id: channel_id, name: channel_name, promoting: false, show_member_count },
+            host::HostChannel { id: channel_id, name: channel_name, promoting: false, audio_share: Default::default(), show_member_count },
         )
         .await?;
         *self.session.lock().await = ActiveSession::Host(runtime);
