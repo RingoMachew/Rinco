@@ -1,22 +1,45 @@
 # Rinco 1.0.0
 
-Rinco 是 Windows x64 上的私有语音开黑工具。所有人先加入同一局域网或同一虚拟局域网，再用邀请码开聊。房主托管信令，语音经 WebRTC 点对点直连，信令使用 TLS 1.3 和完整证书指纹固定。项目无需账号、公网中心服务器或媒体中继。
+**English** | [简体中文](README.zh-CN.md)
 
-- 快速通话与固定频道，含房主最多 10 人，支持房间密码、好友免密与主动交接。
-- 麦克风、听筒和成员独立音量控制，支持热插拔保护、全局静音快捷键和断线恢复。
-- 本地音频与受支持 Windows 版本上的程序音频共享，支持独立立体声音轨、按需收听及第三路共享波形。
-- 房内聊天支持 Emoji、`@` 提及、图片和文件。好友名片、备注和专属音量保存在本机。
-- 中英文界面、四套主题、自定义头像和入场音效、托盘以及诊断报告。
+Rinco is a private LAN & Virtual-LAN voice chat desktop app for Windows x64. Everyone joins the same local network or virtual LAN (such as Radmin VPN, Tailscale, ZeroTier, EasyTier, or WireGuard) and connects directly with an invite code. The host runs room signaling and in-room chat over TLS 1.3 with full 256-bit SHA-256 certificate fingerprint pinning, while audio streams travel peer-to-peer over WebRTC (`iceServers: []`). No accounts, no public central servers, and no media relays required.
 
-## 下载与安装
+## Core Features
 
-在项目发布页查找 v1.0.0 的 `Rinco_1.0.0_x64-setup.exe`。在 Windows 10/11 x64 上运行安装程序，按提示补装 WebView2，启动后从「快速通话」开房或粘贴好友发来的邀请码。首次建房遇到防火墙提示时，按使用指南放行 Rinco。[项目发布页](https://github.com/RingoMachew/Rinco/releases) · [中文使用指南](docs/USER_GUIDE.md)
+- **Quick Call & Persistent Channels**: Full-mesh voice for up to 10 members (including the host), Argon2id memory-only room passwords, live friend password bypass, and guided host handover.
+- **Full Audio Control & Device Protection**: Inline microphone/speaker pickers, 0%–200% input gain, master volume, per-member voice volume, hot-unplug protection, global mute shortcut, and automatic reconnection / ICE recovery.
+- **Independent Stereo Audio Sharing**: Opt-in listening (muted by default to avoid interruptions) with a dedicated 3rd real-time waveform, local audio playlists (MP3/WAV/M4A/MP4), and Windows WASAPI process-loopback app audio capture with zero local echo.
+- **In-Room Chat & Serverless Friends**: Unicode Emoji, `@` member mentions (`@all`), encrypted chunked image (≤ 4 MiB) & file (≤ 16 MiB) transfers kept in memory, plus signed `rncf:` friend cards with local notes and per-friend volume memory.
+- **Desktop Polish**: English / Simplified Chinese hot-switching, 4 themes (`Midnight`, `Paper`, `Cyber`, `Arcane`), custom circular-cropped avatars and join sounds, custom right-click context menus, system tray, lock-screen auto-mute, and live diagnostics.
 
-开发者本地打包后的安装程序位于 `src-tauri/target/release/bundle/nsis/Rinco_1.0.0_x64-setup.exe`。同一构建还会生成可直接运行的 `src-tauri/target/release/rinco.exe`，需已安装 WebView2。
+## Preview
 
-## 本地开发
+### Quick Call (Midnight Theme)
+![Quick Call](docs/assets/preview-quick-call.jpg)
 
-准备 Node.js 24、npm、Rust MSVC 工具链、Visual Studio C++ Build Tools、Windows SDK 和 WebView2。以下命令从仓库根目录运行。Cargo 离线测试需要已缓存锁定的依赖，首次 NSIS 打包可能需要下载 Tauri 的打包工具。
+### Persistent Channels
+![Persistent Channels](docs/assets/preview-channels.png)
+
+### Voice Room, Audio Sharing & In-Room Chat
+![Voice Room, Audio Sharing and In-Room Chat](docs/assets/preview-voice-room.jpg)
+
+### Live Diagnostics (Paper Theme)
+![Live Diagnostics in Paper Theme](docs/assets/preview-diagnostics-paper.jpg)
+
+## Download & Installation
+
+1. Grab `Rinco_1.0.0_x64-setup.exe` for `v1.0.0` from the [GitHub Releases](https://github.com/RingoMachew/Rinco/releases) page.
+2. Run the installer on Windows 10/11 x64 (WebView2 Runtime is bundled on Windows 11 and bootstrapped automatically on Windows 10 if missing).
+3. Launch Rinco, start a room from **Quick Call** or **Persistent Channels**, or paste a friend's invite code to join.
+4. When Windows Defender Firewall prompts on first host start, allow Rinco on both **Private** and **Public** networks (virtual LAN adapters are often classified as Public).
+
+For detailed walkthroughs and troubleshooting, see the [User Guide (Chinese)](docs/USER_GUIDE.md).
+
+When building locally from source, the NSIS installer is generated at `src-tauri/target/release/bundle/nsis/Rinco_1.0.0_x64-setup.exe`, alongside the standalone executable `src-tauri/target/release/rinco.exe` (requires WebView2 Runtime).
+
+## Local Development
+
+Prerequisites: Node.js 24, npm, Rust MSVC toolchain (`x86_64-pc-windows-msvc`), Visual Studio C++ Build Tools, Windows SDK, and Microsoft Edge WebView2 Runtime. Run all commands from the repository root (offline Rust tests require cached locked crates; the first NSIS build may download Tauri's NSIS tooling):
 
 ```powershell
 npm ci
@@ -28,4 +51,9 @@ git diff --check
 npm run tauri build
 ```
 
-开发契约、验证结果和历史里程碑分别记录在 [DECISIONS.md](docs/DECISIONS.md)、[TESTING.md](docs/TESTING.md) 与 [PROGRESS.md](docs/PROGRESS.md)。
+## Documentation
+
+- [User Guide (简体中文)](docs/USER_GUIDE.md)
+- [Engineering Decisions & Protocol Contracts](docs/DECISIONS.md)
+- [Testing & Verification Records](docs/TESTING.md)
+- [Development Progress & Milestones](docs/PROGRESS.md)
