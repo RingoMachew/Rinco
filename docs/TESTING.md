@@ -4,6 +4,41 @@
 
 ---
 
+## v1.0.0 最终验证（WP-4A）
+
+2026-12-08 在 Windows x64 构建机上以 `d0dd9ff` 为基线执行。产品代码沿用该基线，本次变更为版本元数据和发布文档。
+
+| 顺序 | 门禁 | 实跑结果 |
+| --- | --- | --- |
+| 1 | `npm test` | 122 通过，0 失败，0 跳过，含双语字典和前端回归 |
+| 2 | `npm run build` | TypeScript 与 Vite 通过，118 个模块，最大 JS chunk 311.11 kB |
+| 3 | `cargo test --offline --manifest-path "src-tauri/Cargo.toml"` | 81 个单元测试、13 个集成测试通过，0 失败。1 项 WASAPI 硬件测试默认忽略 |
+| 4 | `git diff --check` | 通过，Git 提示 LF/CRLF 转换 |
+| 5 | 生产源码行数扫描 | 扫描 `src/`、`src-tauri/src/` 下 129 个生产文件，`OVER=0`，最长 484 行。排除测试、测试工具、语言字典及图标资源表 |
+| 6 | `npm run tauri build` | 通过，生成 Windows x64 NSIS 安装包和独立 EXE。首次沙箱内构建在下载官方 NSIS 工具时被网络限制拦截，获准重跑后完成 |
+
+常规基线共 **216 项通过**。Rust 项含真实回环 TLS 1.3、证书固定和可选客户端身份、好友免密失效、房主交接与加密聊天附件等集成回归。
+
+### 构建产物
+
+| 文件 | 产品版本 | 大小 |
+| --- | --- | --- |
+| `src-tauri/target/release/bundle/nsis/Rinco_1.0.0_x64-setup.exe` | 1.0.0 | 4,492,149 字节（4.28 MiB） |
+| `src-tauri/target/release/rinco.exe` | 1.0.0 | 18,244,608 字节（17.40 MiB） |
+
+NSIS 安装包的 Authenticode 状态为 `NotSigned`，SHA-256 为 `c529950ad911178c803bec266a6f8ff4ff2948c5653803ed16489e31b0842007`。生成的安装脚本采用 WebView2 `downloadBootstrapper` 模式，缺少运行时时需要联网。
+
+### Windows 硬件与实机边界
+
+- **本次单独通过 WASAPI 硬件自测**。在 Windows 构建机运行下方命令，1 项通过。用例播放低音量合成测试音并检查目标进程回环捕获结果。该结果独立于 216 项常规基线。
+- **历史已实测**。阶段 0 的两台 Windows 电脑跨物理网络经 Radmin 连续通话 30 分钟通过。阶段 1 对新界面、密码、IPv4 子网修复和双机语音的复测通过。原始记录见下文。
+- **待干净 PC 冒烟**。在独立的 Windows 10/11 x64 环境验证安装、缺少 WebView2 时的下载引导、首次运行、防火墙准入、升级或卸载，并用已安装的 1.0.0 完成一次 WebView2 双机通话。
+- **待多人和应用兼容性实测**。3–5 台实机长时游戏通话、10 客户端容量压测、弱网恢复，以及不同游戏或应用的捕获兼容性仍待验证。10 人为设计容量。
+
+```powershell
+cargo test --offline --manifest-path "src-tauri/Cargo.toml" --lib desktop::audio_capture::wasapi::tests::synthetic_process_loopback -- --ignored --exact
+```
+
 ## 阶段 2 验证记录（Rinco 0.3.0）
 
 覆盖 WP-2A.1 信令重连与媒体恢复、WP-2A.2 主动交接、WP-2B 桌面保护、WP-2C 信任历史与成员报告、WP-2D 六项审计修复。

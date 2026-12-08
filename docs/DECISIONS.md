@@ -169,3 +169,80 @@
 - `chat_msg.attachment` 仅向支持附件的成员广播 `id, kind, name, mime, size, sha256`。接收者逐片发 `chat_attach_get`，房主单播 `chat_attach_chunk_data`。每连接的附件请求和回复队列各有 4 个槽位。后台任务等待回复槽位后处理分片，信令读取独立运行，写入时信令优先。元信息通知也有独立的 32 条窗口，慢读成员落后超过该窗口时跳过最旧通知。原始分片最大 64 KiB，帧上限仍为 128 KiB。过期返回 `attachment_expired`。
 - 图片按 PNG、JPEG、WebP、GIF 签名校验，最大 4 MiB。普通文件最大 16 MiB，按二进制下载。每成员 30 秒最多发起 5 次、同时 1 个上传。房主为在途上传预留容量，与已完成附件共用 64 MiB 预算。已完成附件最多 32 个，按完成顺序淘汰。上传空闲 30 秒过期。缓存随房主实例销毁。
 - `cmd_send_chat_attachment` 使用二进制 IPC，前 4 字节为小端元数据长度，后接 UTF-8 JSON（房主实例、类别、文件名、配文及提及）和原始文件字节。`cmd_fetch_chat_attachment(hostInstanceId, attachment)` 核验大小、SHA-256 与类型后返回二进制响应。正文不写入磁盘和日志。
+
+## 7. v1.0.0 最终契约
+
+交付基线为 `d0dd9ff`。应用版本为 1.0.0，WSS 信封版本仍为 1。Windows 产品名为 `Rinco`，标识符为 `com.rinco.app`，打包目标为 NSIS。下表汇总阶段 3 相对于第 5 和第 6 节历史快照的增量。
+
+### 7.1 能力协商与身份
+
+| 能力 | 范围 |
+| --- | --- |
+| `voice_mesh_v1` | WebRTC 全互联语音 |
+| `host_handover_v1` | 房主交接 |
+| `friends_v1` | 好友请求和响应 |
+| `room_chat_v1` | 房内文字聊天与提及 |
+| `avatars_v1` | 成员及固定频道头像按需获取 |
+| `audio_share_v1` | 共享音频授权、快照与第二条音轨 |
+| `room_chat_files_v1` | 聊天图片及文件附件 |
+
+- TLS 限定 1.3，客户端固定房主完整 SHA-256 证书指纹。TLS 客户端设备证书为可选身份，房主验证握手签名并从实际客户端证书获得 `device_fp`。禁用 TLS 1.3 会话票据，重连重新鉴别设备身份。开启免密时，已验证身份须仍在房主的好友名录中。
+- `rncf:` 后接 Base64URL 无填充的 v1 JSON，字段为 `v, fp, nick, cert, signature`，总长度至多 8192 字符。设备证书摘要须等于 `fp`，并使用 ECDSA P-256 SHA-256 签名校验昵称和指纹。名片导入拒绝本机设备身份。
+- `PeerSummary` 增加可空 `device_fp`、`avatar_hash`。`RoomStateSnapshot` 增加可空 `channel_name`、`channel_avatar_hash`、默认 true 的 `show_member_count` 和有默认值的 `audio_share`。房主实例和频道 ID 独立。人数可见性控制客户端展示，成员列表仍用于 Mesh。
+- 严格 IPv4 子网模式下，无法确定绑定网卡子网时拒绝启动。交接阶段拒绝新注册时返回可重试的 `server_busy`。房间启动、加入、停止和接任由代次协调，过期任务不能安装会话或确认激活。常规成员 outbox 为 256 槽，附件独立流控。
+
+### 7.2 已认证 WSS 增量
+
+| 消息 | 方向与规则 |
+| --- | --- |
+| `friend_req` / `friend_resp` | 成员请求指定 `to`，响应还含 `request_id, accepted`。房主按已认证成员绑定 `host_instance_id, request_id, from, from_nickname, from_device_fp, to` 和可选 `accepted`。请求有效期 120 秒，按动作类型实施每发送者 3 秒冷却。接受时两端各保存好友 |
+| `avatar_put` / `avatar_clear` | 成员发布或清除自己的头像，上传内容为 `mime, data_base64`。房间快照只同步图片哈希 |
+| `avatar_get` / `avatar_data` | 以 `hash` 请求房内有效头像，房主单播 `hash, mime, data_base64`。成员与固定频道可复用同一图片哈希。原始图片上限 48 KiB，接收方校验摘要和类型 |
+| `audio_share_start` / `audio_share_stop` | 成员提交 `source, title?` 或空对象。房主以实际成员身份校验 `file` / `app`、仅房主策略、禁用列表及名额。标题去控制字符、最多 48 字符，既有共享者可更新来源和标题。成功后通过 `room_state.audio_share` 更新 |
+| `audio_share_err` / `audio_share_revoked` | 房主单播。前者带 `code, message`，错误为 `invalid_share_request`、`share_host_only`、`share_blocked`、`share_limit_reached`。后者带 `reason`，可为 `host_stopped`、`blocked`、`host_only`、`limit_reduced` |
+| `chat_msg` / `chat_result` | 成员提交 `text, mentions?, mention_all?`。房主广播权威聊天事件，并以请求 ID 返回结果。事件承载 `id, ts, host_instance_id, from_peer_id, from_nickname, from_device_fp, text, mentions, mention_all, attachment?`。纯文本净化后最多 500 字符，每发送者每 5 秒最多 5 条。提及去重并排除发送者及不在房成员，最多 10 个 |
+| `chat_attach_init` / `chat_attach_chunk` / `chat_attach_ack` | 发起时提供 `upload_id, kind, name, mime, size, sha256, total_chunks` 及聊天草稿字段。发送端提供的 MIME 仅作兼容，房主依据实际内容确定类型。上传分片带 `upload_id, index, data_base64`，逐片停等，回复含 `request_id`，失败带 `error`。末片校验大小、摘要与图片签名后发布轻量 `chat_msg`。坏分片释放部分上传，新请求可在限流范围内替换尚未进入校验的上传 |
+| `chat_attach_get` / `chat_attach_chunk_data` | 以 `attachment_id, chunk_index` 请求，再单播对应编号的 `total_chunks, data_base64, request_id`，过期以 `error: attachment_expired` 返回。每片 64 KiB，WSS 消息和帧上限保持 128 KiB |
+| `handover_req` / `pong` | 交接请求附带 `password_protected` 和 `audio_share_policy`。提交回执可携带最新的策略。新实例继承允许范围与名额，按新房间容量约束，清空共享者与封禁列表。频道名称、头像、人数可见性按当前快照迁移 |
+
+共享策略默认 `allow_all: true`、`max_concurrent: 1`，上限钳位至房间容量。收紧名额时优先保留房主，其次按开始顺序保留。附件继承第 6 节的 4/16 MiB、64 MiB/32 条、5 次/30 秒及会话内存生命周期约束。带附件的消息可使用空正文。发送方离房清理未完成上传，已完成附件随原房主实例结束释放。
+
+### 7.3 Stage 3 新增及变更的 IPC 与事件
+
+参数按前端调用命名。其余命令见第 5、6 节及 [命令注册](../src-tauri/src/lib.rs)。
+
+| 调用 | 含义 |
+| --- | --- |
+| `cmd_get_stress_config()` | 返回环境配置的前端部分，包含 `syntheticAudio, toneHz, autoJoinInvite, nickname, autoDeafen`，压测密码至多向前端提供一次 |
+| `cmd_start_host` | 阶段 3 支持可选的 `channelId, channelName, showMemberCount`，复用固定频道 ID 或生成新频道 |
+| `cmd_get_my_friend_card()`、`cmd_load_friends()` | 读取当前设备签名名片及本地好友目录 |
+| `cmd_add_friend_by_card(card)`、`cmd_update_friend(deviceFp, note?, preferredVolume?)`、`cmd_remove_friend(deviceFp)` | 导入、更新和删除好友 |
+| `cmd_send_friend_request(to)`、`cmd_respond_friend_request(requestId, to, accepted)`、`cmd_set_friends_bypass(enabled)` | 申请返回请求 ID。响应进入房间信令。第三个调用更新当前房主的免密策略，UI 也保存设置 |
+| `cmd_save_avatar(imageBase64)`、`cmd_load_avatar()`、`cmd_clear_avatar()`、`cmd_request_avatar(hash)` | 个人头像保存、加载、清除与房内按需请求 |
+| `cmd_save_channel_avatar(channelId, imageBase64)`、`cmd_load_channel_avatar(channelId)`、`cmd_clear_channel_avatar(channelId)`、`cmd_set_show_member_count(show)` | 固定频道头像的本机存储以及房主人数可见性控制 |
+| `cmd_save_custom_sound(name, audioBase64)`、`cmd_load_custom_sound()`、`cmd_clear_custom_sound()` | 校验并原子保存不超过 2 MiB 的 WAV/MP3，自定义音效读取返回原始字节 |
+| `cmd_start_audio_share(source, title?)`、`cmd_stop_audio_share()` | 启动和停止共享。发送轨在权威快照授权后接入 |
+| `cmd_set_audio_share_policy(allowAll, maxConcurrent)`、`cmd_set_peer_audio_share_blocked(peerId, blocked)`、`cmd_stop_peer_audio_share(peerId)` | 房主策略、单人禁允与强制停止 |
+| `cmd_list_audio_capture_targets()`、`cmd_start_app_audio_capture(pid, channel)`、`cmd_stop_app_audio_capture()` | 枚举 `pid, name, title`，使用二进制 IPC Channel 传送 WASAPI 48 kHz 双声道交错 i16 PCM。同一时间仅有一个捕获实例 |
+| `cmd_send_chat_message(text, mentions?, mentionAll?)`、`cmd_send_chat_attachment`、`cmd_fetch_chat_attachment(hostInstanceId, attachment)` | 文本、二进制附件上传和原始字节下载，附件帧格式见第 6 节 |
+| `cmd_confirm_close(action, remember)` | 接受 `quit` / `minimize`，按需持久化后退出或隐藏 |
+
+- `room://friend-request` 和 `room://friend-response` 携带权威好友事件。`room://avatar` 携带已校验的图片数据。`room://chat` 携带权威聊天消息。
+- `room://audio-share-error` 和 `room://audio-share-revoked` 均带 `host_instance_id, peer_id`，分别附 `code` 和 `reason`。`room://handover` 的接任请求同步密码保护与共享策略。`desktop://close-requested` 及 `desktop://mute-guard-released` 的触发契约沿用第 6 节。
+
+### 7.4 设置与界面行为
+
+| 持久化字段 | v1.0.0 默认及约束 |
+| --- | --- |
+| `language` | `en`。接受 `zh` / `zh-CN` 并规范化为 `zh-CN`，其他值回退英语 |
+| `allow_friends_password_bypass` | `false`。删除好友或关闭开关对后续认证实时生效 |
+| `sound_effects_enabled` / `custom_join_sound_name` | `true` / `None`。自定义名称仅保留经校验的显示名 |
+| `close_action` | `ask`，另可选 `quit` / `minimize`。旧版 `minimize_to_tray_on_close` 字段继续可读。托盘菜单退出直接生效 |
+
+- 固定频道工作台处理两行邀请粘贴、本机搜索、20 字素名称与头像裁剪。状态点以 60 和 150 ms 为阈值，重连为黄，断开或恢复失败为红，休眠为灰。删除需确认，当前通话中的频道不能删除。密码保护状态为真或未知时，空密码启动须确认。原房有密码时，空密码接任也须确认。
+- 提及用方向键选择、Enter/Tab 插入，Esc 关闭，输入法组合期间不抢键。命中提及高亮并标记未读。图片首次可见后按需拉取，滚出视口仍保留预览。临时下载 Blob 最长保留 60 秒，离房或卸载时立即清理。
+- 顶栏房间管理、底栏音频设备直控和四颗圆钮均复用现有会话操作。右键菜单按视口定位并支持键盘；音乐、聊天和菜单只改变对应的界面状态。好友右键临时静音只覆盖房内音量，主动调整或重置才写入偏好。
+- WebRTC 首条音频段保留人声配置，其余音频段可承载共享，Opus 立体声最高平均码率参数为 128000。优先复用可用 transceiver，切源使用 `replaceTrack`。远端共享默认静默，用户接入后应用主输出和单人共享增益，仍受单人静音、耳聋和输出丢失保护。离房或切换房主实例时退出收听。
+- 语音波形保持 6 秒窗口。接入或本机共享时显示第三路，采样远端共享增益后峰值与本机发送的最大振幅。本机发送采样不接扬声器。程序音频只捕获选中进程树，目标可见窗口标题留在本机。WASAPI 捕获错误包括 `app_audio_unsupported`、`invalid_capture_target`、`app_audio_capture_failed`。本地文件支持 WebView2 可解码的 MP4 等容器，监听音量独立于发送。
+- 入场提示通过常驻 AudioContext 播放，区分本人入房、成员加入与离开，自定义音效缓存在当前输出上下文。语言可热切换并同步托盘。悬浮告警提供重连、设置和关闭入口。锁屏或休眠自动静音仍按第 6 节释放保护。
+- 压测入口由 `RINCO_DATA_DIR` 与 `RINCO_STRESS_*` 配置，默认不启用。使用合成音源的客户端可验证真实 WebRTC 负载，但硬件、听感和多人实机结论按 [TESTING.md](TESTING.md) 单独记录。
