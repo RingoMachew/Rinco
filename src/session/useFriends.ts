@@ -75,14 +75,16 @@ export function useFriends(room: RoomStateSnapshot, loaded: boolean, t: Translat
   const friends = useMemo(() => records.map(r => drafts[r.device_fp] === undefined ? r :
     {...r, preferred_volume: drafts[r.device_fp]}), [records, drafts]);
   const byFingerprint = useMemo(() => new Map(friends.map(r => [r.device_fp, r])), [friends]);
+  const roomOverrides = useMemo(() => new Map<string, number>(),
+    [room.active, room.host_instance_id, room.local_peer_id, room.channel_id]);
   useEffect(() => {
     if (!room.active) return;
     for (const peer of room.peers) {
       const friend = byFingerprint.get(peer.device_fp ?? "");
-      if (friend && peer.peer_id !== room.local_peer_id && peerVolumes[peer.peer_id] !== friend.preferred_volume)
-        setPeerVolume(peer.peer_id, friend.preferred_volume);
+      if (!friend || peer.peer_id === room.local_peer_id || roomOverrides.has(peer.peer_id)) continue;
+      if (peerVolumes[peer.peer_id] !== friend.preferred_volume) setPeerVolume(peer.peer_id, friend.preferred_volume);
     }
-  }, [room, byFingerprint, peerVolumes, setPeerVolume]);
+  }, [room, byFingerprint, peerVolumes, setPeerVolume, roomOverrides]);
 
   function changeFriendVolume(fp: string, value: number) {
     if (!byFingerprint.has(fp)) return;
@@ -90,8 +92,10 @@ export function useFriends(room: RoomStateSnapshot, loaded: boolean, t: Translat
     revisions.current.set(fp, revision);
     setDrafts(prev => ({...prev, [fp]: value}));
     for (const peer of room.peers) {
-      if (room.active && peer.peer_id !== room.local_peer_id && peer.device_fp === fp)
+      if (room.active && peer.peer_id !== room.local_peer_id && peer.device_fp === fp) {
+        roomOverrides.delete(peer.peer_id);
         setPeerVolume(peer.peer_id, value);
+      }
     }
     clearTimeout(timers.current.get(fp));
     timers.current.set(fp, setTimeout(async () => {
@@ -100,22 +104,22 @@ export function useFriends(room: RoomStateSnapshot, loaded: boolean, t: Translat
     }, 300));
   }
   function changeRoomVolume(id: string, volume: number) {
+    roomOverrides.delete(id);
     const fp = room.peers.find(p => p.peer_id === id)?.device_fp;
     if (fp && byFingerprint.has(fp)) changeFriendVolume(fp, volume);
     else setPeerVolume(id, volume);
   }
-  const volumeBeforeMute = useMemo(() => new Map<string, number>(),
-    [room.active, room.host_instance_id, room.local_peer_id]);
-  function setRoomVolume(id: string, volume: number) {
-    volumeBeforeMute.delete(id);
-    changeRoomVolume(id, volume);
-  }
   function toggleRoomMute(id: string) {
     const volume = peerVolumes[id] ?? 1;
-    if (volume === 0) setRoomVolume(id, volumeBeforeMute.get(id) ?? 1);
-    else {
-      volumeBeforeMute.set(id, volume);
-      changeRoomVolume(id, 0);
+    if (volume === 0) {
+      const preferred = byFingerprint.get(room.peers.find(p => p.peer_id === id)?.device_fp ?? "")?.preferred_volume;
+      const restored = roomOverrides.get(id) || preferred || 1;
+      if (preferred === undefined || preferred === restored) roomOverrides.delete(id);
+      else roomOverrides.set(id, restored);
+      setPeerVolume(id, restored);
+    } else {
+      roomOverrides.set(id, volume);
+      setPeerVolume(id, 0);
     }
   }
   function removeFriend(deviceFp: string) {
@@ -129,7 +133,7 @@ export function useFriends(room: RoomStateSnapshot, loaded: boolean, t: Translat
   const friendFeedback = error ? describeError(t, error) : response ?
     t(response.accepted ? "friendAccepted" : "friendDeclined", {name: response.from_nickname}) : null;
   return { ...requests, friends, byFingerprint, myCard, refresh, refreshCard, addFriendByCard, updateFriend,
-    removeFriend, changeFriendVolume, changeRoomVolume: setRoomVolume, toggleRoomMute, friendFeedback, hasError: !!error, onError,
+    removeFriend, changeFriendVolume, changeRoomVolume, toggleRoomMute, friendFeedback, hasError: !!error, onError,
     dismissFeedback: () => { setError(""); requests.clearResponse(); } };
 }
 

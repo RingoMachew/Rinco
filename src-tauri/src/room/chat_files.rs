@@ -130,22 +130,27 @@ impl HostAttachmentCache {
     }
 
     pub(super) fn forget(&mut self, peer: &str) {
+        self.discard_partial(peer);
+        self.starts.remove(peer);
+    }
+
+    fn discard_partial(&mut self, peer: &str) {
         // Verification owns the buffer outside the lock; keep its reservation until completion.
         if self.uploads.get(peer).is_some_and(|u| u.bytes.is_some()) {
             self.uploads.remove(peer);
         }
-        self.starts.remove(peer);
     }
 
     fn begin(&mut self, peer: &str, init: Init, local: bool) -> Result<(), String> {
         self.expire();
-        if self.uploads.contains_key(peer) {
+        if self.uploads.get(peer).is_some_and(|upload| upload.bytes.is_none()) {
             return Err(BUSY.into());
         }
         let starts = self.starts.entry(peer.to_owned()).or_default();
         if starts.len() >= 5 {
             return Err("attachment_rate".into());
         }
+        self.uploads.remove(peer);
         let reserved = self.uploads.values().map(|u| u.init.size).sum::<usize>() + init.size;
         if reserved > BUDGET {
             return Err(BUSY.into());
@@ -235,17 +240,17 @@ pub(super) fn file_worker<R: Runtime>(
     host: Arc<HostRuntime>,
     app: Option<AppHandle<R>>,
     replies: tokio::sync::mpsc::Sender<SignalEnvelope>,
-) -> tokio::sync::mpsc::Sender<(String, SignalEnvelope)> {
-    let (tx, mut requests) = tokio::sync::mpsc::channel::<(String, SignalEnvelope)>(1);
-    tokio::spawn(async move {
+) -> (tokio::sync::mpsc::Sender<(String, SignalEnvelope)>, tokio::task::JoinHandle<()>) {
+    let (tx, mut requests) = tokio::sync::mpsc::channel::<(String, SignalEnvelope)>(4);
+    let worker = tokio::spawn(async move {
         while let Some((peer, env)) = requests.recv().await {
-            let Ok(slot) = replies.try_reserve() else {
-                continue;
+            let Ok(slot) = replies.reserve().await else {
+                break;
             };
             slot.send(host.file_request(app.as_ref(), &peer, env).await);
         }
     });
-    tx
+    (tx, worker)
 }
 
 impl HostRuntime {
@@ -307,12 +312,13 @@ impl HostRuntime {
     }
 
     pub(super) async fn file_request<R: Runtime>(
-        &self,
+        self: &Arc<Self>,
         app: Option<&AppHandle<R>>,
         peer: &str,
         env: SignalEnvelope,
     ) -> SignalEnvelope {
         let get = env.msg_type == "chat_attach_get";
+        let chunk = env.msg_type == "chat_attach_chunk";
         let result: Result<Value, String> = async {
             if env.id.len() > 64 { return Err(INVALID.into()); }
             if !self.state.read().await.peers.get(peer).is_some_and(|p| p.summary.capabilities.iter().any(|c| c == CAP)) {
@@ -339,9 +345,20 @@ impl HostRuntime {
             let index = number(&p["index"])?;
             let data = decode(&p["data_base64"])?;
             let completed = self.state.write().await.files.append(peer, id, index, &data)?;
-            if let Some((init, bytes)) = completed { self.finish_file(app, peer, init, bytes).await?; }
+            if let Some((init, bytes)) = completed {
+                // Verification owns the reservation until its blocking hash finishes,
+                // including when the connection worker is aborted during disconnect.
+                let host = self.clone();
+                let app = app.cloned();
+                let peer = peer.to_owned();
+                tokio::spawn(async move { host.finish_file(app.as_ref(), &peer, init, bytes).await })
+                    .await.map_err(|_| INVALID)??;
+            }
             Ok(json!({"upload_id":id,"index":index}))
         }.await;
+        if chunk && result.is_err() {
+            self.state.write().await.files.discard_partial(peer);
+        }
         let mut payload = result.unwrap_or_else(|e| json!({"error":e}));
         if env.id.len() <= 64 {
             payload["request_id"] = json!(env.id);

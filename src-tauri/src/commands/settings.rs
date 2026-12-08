@@ -94,14 +94,16 @@ pub(crate) async fn cmd_confirm_close(
     {
         let tray = app.try_state::<desktop::tray::TrayState>().ok_or("Tray unavailable")?;
         if remember {
-            state.storage.set_close_action(choice)?;
+            let storage = state.storage.clone();
+            tokio::task::spawn_blocking(move || storage.set_close_action(choice))
+                .await.map_err(|e| e.to_string())??;
             tray.set_close_action(choice);
         }
         if choice == CloseActionSetting::Minimize {
             return app.get_webview_window("main").ok_or("Window unavailable")?
                 .hide().map_err(|e| e.to_string());
         }
-        state.capture.stop().await?;
+        let _ = state.capture.stop().await;
         tray.mark_quitting();
         app.exit(0);
         Ok(())

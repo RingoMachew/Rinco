@@ -152,6 +152,7 @@ export const zh: Record<TranslationKey, string> = {
   idle: "空闲",
   copied: "已复制",
   copyFailed: "复制失败",
+  menuActionFailed: "未能完成此操作",
   monitoringDiagnostics: "监控与诊断",
   recordingDuration: "记录中 · {duration}",
   connected: "已连接",

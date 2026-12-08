@@ -4,7 +4,7 @@ import type { MemberReportEvent, MemberReportMetrics } from "../../session/types
 import { useSpeakingMembers } from "../../voice/speaking";
 import { reportMetrics, metricSummary } from "../../session/memberReport";
 import { ReportIssueModal } from "../modals/ReportIssueModal";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { NetworkAdapterInfo, NetworkStatusEvent, RoomStateSnapshot, VoiceStatsSnapshot } from "../../session/types";
 import { evaluateMediaPath } from "../../voice/mediaPath";
 import type { IceRestartFeedback } from "../../voice/webrtc";
@@ -117,6 +117,10 @@ export function VoiceRoomView({
   const [reportOpen, setReportOpen] = useState(false);
   const [showShare, setShowShare] = useState(false);
   const [mentionRequest, setMentionRequest] = useState<{ peerId: string; host: string } | null>(null);
+  const clearMention = useCallback(() => setMentionRequest(null), []);
+  useEffect(() => {
+    setMentionRequest(current => chat.chatOpen && current?.host === roomState.host_instance_id ? current : null);
+  }, [chat.chatOpen, roomState.host_instance_id]);
   const supportsShare = roomState.role === "host" || !!roomState.audio_share;
   const supportsChat = roomState.role === "host" || roomState.peers.some(p => p.role === "host" && p.capabilities?.includes("room_chat_v1"));
   const mentionMember = (peerId: string) => {
@@ -276,7 +280,7 @@ export function VoiceRoomView({
 
         {supportsChat && chat.chatOpen && <ChatPanel key={roomState.host_instance_id} chat={chat}
           mentionPeerId={mentionRequest?.host === roomState.host_instance_id ? mentionRequest.peerId : undefined}
-          onMentionHandled={() => setMentionRequest(null)}
+          onMentionHandled={clearMention}
           peers={roomState.peers} avatars={avatars} friends={friends.byFingerprint} reconnecting={roomState.signaling_reconnecting === true} />}
       </div>
     </div>

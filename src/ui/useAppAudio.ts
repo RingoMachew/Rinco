@@ -77,8 +77,13 @@ export function useAppAudio(session: ReturnType<typeof useSession>) {
   const soundsAudible = loaded && settings.output_volume > 0 && (roomState.active
     ? !outputDeviceLost && soundEffectsAudible(settings.sound_effects_enabled, deafened, Boolean(stress?.syntheticAudio))
     : settings.sound_effects_enabled);
+  const [soundRevision, setSoundRevision] = useState(0);
   const previewSound = useSoundEffects(roomState, soundsAudible, settings.custom_join_sound_name,
-    settings.output_device_id, settings.output_volume);
+    settings.output_device_id, settings.output_volume, soundRevision);
+  const soundChanged = (name: string | null) => {
+    setCustomSoundName(name);
+    setSoundRevision(revision => revision + 1);
+  };
   const retryConnections = async () => {
     await Promise.all([retrySignaling(), recoverPeers()]);
   };
@@ -86,5 +91,5 @@ export function useAppAudio(session: ReturnType<typeof useSession>) {
   toggleMuteRef.current = toggleMute;
 
   return { voice, friends, friendBypass, soundsAudible, previewSound, retryConnections,
-    stress, stressPassword, settings, loaded, language, t, updateSettings, applyMuteShortcut, rememberCloseAction, setCustomSoundName };
+    stress, stressPassword, settings, loaded, language, t, updateSettings, applyMuteShortcut, rememberCloseAction, setCustomSoundName: soundChanged };
 }

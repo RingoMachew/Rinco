@@ -150,6 +150,7 @@ export const en = {
   idle: "Idle",
   copied: "Copied",
   copyFailed: "Copy failed",
+  menuActionFailed: "Could not complete this action",
   monitoringDiagnostics: "Monitoring & Diagnostics",
   recordingDuration: "Recording · {duration}",
   connected: "Connected",

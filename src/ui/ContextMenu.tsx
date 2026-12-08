@@ -4,10 +4,12 @@ import { useI18n } from "../i18n";
 
 export type ContextMenuItem =
   | { separator: true }
-  | { separator?: false; label: string; action: () => void | Promise<void>; danger?: boolean; disabled?: boolean };
+  | ({ separator?: false; label: string; danger?: boolean; disabled?: boolean } &
+    ({ action: () => void | Promise<void> } | { copyText: string }));
 
 const margin = 8;
-const editSelector = "input, textarea, [contenteditable=true]";
+const editSelector = ["textarea", "[contenteditable=true]", "input:not([type])",
+  ...["text", "search", "password", "email", "url", "tel", "number"].map(type => `input[type=${type}]`)].join(", ");
 
 export function placeContextMenu(x: number, y: number, width: number, height: number, vw: number, vh: number) {
   const place = (point: number, size: number, viewport: number) => {
@@ -26,7 +28,7 @@ type MenuRequest = { x: number; y: number; anchor: HTMLElement; items: ContextMe
 export function ContextMenuProvider({ children, scope }: { children: ReactNode; scope: string }) {
   const { t } = useI18n();
   const [menu, setMenu] = useState<MenuRequest | null>(null);
-  const [copyFailed, setCopyFailed] = useState(false);
+  const [failure, setFailure] = useState<"copyFailed" | "menuActionFailed" | null>(null);
   const element = useRef<HTMLDivElement>(null);
   const current = menu?.scope === scope ? menu : null;
 
@@ -81,10 +83,10 @@ export function ContextMenuProvider({ children, scope }: { children: ReactNode; 
     (node.querySelector<HTMLButtonElement>("button:not(:disabled)") ?? node).focus({ preventScroll: true });
   }, [current]);
   useEffect(() => {
-    if (!copyFailed) return;
-    const timer = setTimeout(() => setCopyFailed(false), 2000);
+    if (!failure) return;
+    const timer = setTimeout(() => setFailure(null), 2000);
     return () => clearTimeout(timer);
-  }, [copyFailed]);
+  }, [failure]);
 
   return <MenuContext.Provider value={open}>
     {children}
@@ -105,13 +107,18 @@ export function ContextMenuProvider({ children, scope }: { children: ReactNode; 
         ? <div key={index} role="separator" className="my-1 border-t border-border-subtle" />
         : <button key={index} role="menuitem" type="button" tabIndex={-1} disabled={item.disabled}
           className={`block w-full rounded px-3 py-1.5 text-left enabled:hover:bg-highest focus-visible:bg-highest focus-visible:outline-none disabled:opacity-45 ${item.danger ? "text-danger-text" : "text-fg"}`}
-          onClick={() => {
+          onClick={async () => {
             setMenu(null);
             if (item.disabled || current.anchor.isConnected === false) return;
             current.anchor.focus?.({ preventScroll: true });
-            void Promise.resolve(item.action()).catch(() => setCopyFailed(true));
+            try {
+              if ("copyText" in item) await navigator.clipboard.writeText(item.copyText);
+              else await item.action();
+            } catch {
+              setFailure("copyText" in item ? "copyFailed" : "menuActionFailed");
+            }
           }}>{item.label}</button>)}
     </div>}
-    {copyFailed && <div role="alert" className="pointer-events-none fixed bottom-4 right-4 z-[60] rounded-lg bg-danger-surface px-3 py-2 text-danger-text">{t("copyFailed")}</div>}
+    {failure && <div role="alert" className="pointer-events-none fixed bottom-4 right-4 z-[60] rounded-lg bg-danger-surface px-3 py-2 text-danger-text">{t(failure)}</div>}
   </MenuContext.Provider>;
 }

@@ -157,12 +157,14 @@ export function RincoApp() {
   }, [activeView, isViewingActiveChannel]);
   const openTransfer = (peerId?: string) => { dismissHandover(); setTransfer({ peerId }); };
   const chat = useRoomChat(roomState, isViewingActiveChannel || isViewingActiveQuickRoom);
+  const menuScope = useMemo(() => JSON.stringify([activeView, roomState.host_instance_id, roomState.active,
+    roomState.channel_id, roomState.signaling_reconnecting, handoverState.pendingTarget,
+    roomState.peers.map(peer => peer.peer_id)]), [activeView, roomState.host_instance_id, roomState.active,
+    roomState.channel_id, roomState.signaling_reconnecting, handoverState.pendingTarget, roomState.peers]);
 
   return (
     <I18nProvider language={language}>
-    <ContextMenuProvider scope={JSON.stringify([activeView, roomState.host_instance_id, roomState.active,
-      roomState.channel_id, roomState.signaling_reconnecting, handoverState.pendingTarget,
-      roomState.peers.map(peer => peer.peer_id)])}>
+    <ContextMenuProvider scope={menuScope}>
     <div onDragOver={e => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }}
       onDrop={e => { if (e.dataTransfer.files.length) e.preventDefault(); }}
       className="h-screen w-screen overflow-hidden flex bg-base text-fg">

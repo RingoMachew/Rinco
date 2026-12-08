@@ -1,6 +1,6 @@
 import { AvatarImage } from "../AvatarImage";
 import { useContextMenu } from "../ContextMenu";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "../../i18n";
 import type { FriendRecord, PeerSummary } from "../../session/types";
 import type { RoomChat } from "../../session/useRoomChat";
@@ -69,7 +69,7 @@ export function ChatPanel({ chat, friends, reconnecting, peers, avatars, mention
     if (!trigger || !choices[index]) return;
     insertMention(choices[index], trigger.start, caret);
   }
-  function insertMention(choice: Pick<MentionToken, "id" | "label">, start: number, end: number, prefix = "") {
+  const insertMention = useCallback((choice: Pick<MentionToken, "id" | "label">, start: number, end: number, prefix = "") => {
     const value = "@" + choice.label + " ";
     const next = draft.slice(0, start) + prefix + value + draft.slice(end);
     input.current?.focus();
@@ -80,17 +80,17 @@ export function ChatPanel({ chat, friends, reconnecting, peers, avatars, mention
     const pos = start + prefix.length + value.length;
     setCaret(pos);
     if (input.current) requestAnimationFrame(() => input.current?.setSelectionRange(pos, pos));
-  }
-  function mentionPeer(peer: PeerSummary) {
+  }, [draft, tokens]);
+  const mentionPeer = useCallback((peer: PeerSummary) => {
     const prefix = draft.length && !/\s$/u.test(draft) ? " " : "";
     insertMention({ id: peer.peer_id, label: mentionLabel(peer, friends) }, draft.length, draft.length, prefix);
-  }
+  }, [draft, friends, insertMention]);
   useEffect(() => {
     if (!mentionPeerId || sending) return;
     const peer = peers.find(p => p.peer_id === mentionPeerId && p.peer_id !== chat.self);
     if (peer) mentionPeer(peer);
     onMentionHandled();
-  });
+  }, [mentionPeerId, sending, peers, chat.self, mentionPeer, onMentionHandled]);
   function insert(emoji: string) {
     const start = input.current?.selectionStart ?? draft.length;
     const end = input.current?.selectionEnd ?? start;
@@ -116,7 +116,7 @@ export function ChatPanel({ chat, friends, reconnecting, peers, avatars, mention
         const highlight = mentioned(m, chat.self);
         return <article key={m.id} tabIndex={-1}
           onContextMenu={event => openMenu(event, [
-            { label: t("contextCopyText"), disabled: !m.text, action: () => navigator.clipboard.writeText(m.text) },
+            { label: t("contextCopyText"), disabled: !m.text, copyText: m.text },
             { label: t("contextMentionSender"), disabled: !peer || peer.peer_id === chat.self || sending,
               action: () => { if (peer) mentionPeer(peer); } },
             { label: t("chatDownload"), disabled: !m.attachment, action: () => attachments.current.get(m.id)?.download() },

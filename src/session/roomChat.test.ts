@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { act } from "react";
-import { component, event, mountScreens } from "./appTestHarness.mjs";
+import { act, createElement } from "react";
+import { component, event, findProps, mount, mountScreens } from "./appTestHarness.mjs";
+import { ChatTransfers } from "./chatAttachments.ts";
 
 const menuItem = (app, label) => app.props(p => p.role === "menuitem" && p.children === label);
 const click = item => act(async () => item.onClick());
-const rightClick = target => act(async () => target.onContextMenu({
+const rightClick = (target, element = {}) => act(async () => target.onContextMenu({
   clientX: 50, clientY: 50,
   currentTarget: { isConnected: true, focus() {} },
-  target: {}, preventDefault() { this.defaultPrevented = true; },
+  target: element, preventDefault() { this.defaultPrevented = true; },
 }));
 
 function mockClipboard(t) {
@@ -36,15 +37,19 @@ test("context menus flip within the viewport and dismiss without disabling text 
     return event.defaultPrevented;
   };
   assert.equal(await context(), true);
-  for (const selector of ["input", "textarea", "[contenteditable=true]"]) {
-    assert.equal(await context(query => query.includes(selector) ? {} : null), false);
+  const element = selector => ({closest: query => query.split(", ").includes(selector) ||
+    (selector.startsWith("input") && query.split(", ").includes("input")) ? {} : null});
+  for (const selector of ["input:not([type])", "input[type=search]", "textarea", "[contenteditable=true]"]) {
+    assert.equal(await context(element(selector).closest), false);
   }
+  assert.equal(await context(element("input[type=checkbox]").closest), true);
+  assert.equal(await context(element("input[type=range]").closest), true);
   selected = "message selection";
   assert.equal(await context(), false);
   selected = "";
 
   const member = app.find("MemberCard", p => p.onContextMenu);
-  await rightClick(member);
+  await rightClick(member, element("input[type=range]"));
   assert.ok(menu());
   const focused = [];
   const buttons = ["first", "last"].map(name => ({focus: () => focused.push(name)}));
@@ -94,6 +99,8 @@ test("member and message menus share one instance and preserve the active mesh",
   await act(async () => volume().onChange({target:{value:"1.5"}}));
   await action("Mute member");
   assert.equal(volume().value, 0);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 330)); });
+  assert.deepEqual(app.calls.filter(c => c.cmd === "cmd_update_friend").map(c => c.args.preferredVolume), [1.5]);
   await action("Unmute member");
   assert.equal(volume().value, 1.5);
   await action("Reset volume to 100%");
@@ -132,6 +139,59 @@ test("member and message menus share one instance and preserve the active mesh",
   assert.deepEqual(app.tracks, tracks);
   assert.ok(connections.length && connections.every(pc => pc.connectionState !== "closed"));
   assert.ok(tracks.length && tracks.every(track => track.readyState === "live"));
+});
+
+test("attachment preview survives scrolling and releases its URL when unmounted", async t => {
+  const View = component("src/ui/room/ChatAttachmentView.tsx", "ChatAttachmentView");
+  let notify, tree, show = true, fetches = 0;
+  globalThis.IntersectionObserver = class {
+    constructor(callback) { notify = callback; }
+    observe() {}
+    disconnect() {}
+  };
+  const revoked = [];
+  const revoke = URL.revokeObjectURL;
+  URL.revokeObjectURL = url => { revoked.push(url); revoke.call(URL, url); };
+  t.after(() => { delete globalThis.IntersectionObserver; URL.revokeObjectURL = revoke; });
+  const meta = {id:"image", kind:"image", name:"test.gif", size:6};
+  const transfers = { fetch: async () => { fetches++; return new Blob(["GIF89a"]); } };
+  function Preview() {
+    tree = View({meta, transfers});
+    tree.props.ref.current = {};
+    return null;
+  }
+  const render = mount(t, () => show ? createElement(Preview) : null);
+  await render();
+  assert.equal(fetches, 0);
+  const visibility = isIntersecting => act(async () => notify([{isIntersecting}]));
+  await visibility(true);
+  const url = findProps(tree, p => p.alt === "test.gif").src;
+  await click(findProps(tree, p => p["aria-label"] === "Preview image"));
+  await visibility(false);
+  assert.ok(findProps(tree, p => p.onClose));
+  assert.deepEqual(revoked, []);
+  await visibility(true);
+  assert.equal(fetches, 1);
+  show = false;
+  await render();
+  assert.deepEqual(revoked, [url]);
+});
+
+test("attachment IPC validates and frames the bytes actually read", async t => {
+  const frames = [];
+  const render = mount(t, () => null, (cmd, frame) => { frames.push(frame); });
+  await render();
+  const transfers = new ChatTransfers("host");
+  const send = (size, content, kind) => transfers.send({name:"test", size, arrayBuffer:async () => content.buffer},
+    kind, "", [], false);
+  for (const size of [1, 10]) {
+    await send(size, new Uint8Array([3, 4, 5]), "file");
+    const frame = frames.at(-1);
+    const offset = 4 + new DataView(frame.buffer).getUint32(0, true);
+    assert.deepEqual([...frame.slice(offset)], [3, 4, 5]);
+  }
+  await assert.rejects(send(1, new Uint8Array(4*1024*1024 + 1), "image"), /attachment_image_large/);
+  assert.equal(frames.length, 2);
 });
 
 test("sidebar channel menus copy identifiers and require confirmation to delete dormant channels", async t => {

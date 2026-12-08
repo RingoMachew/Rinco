@@ -2,10 +2,13 @@ import { invoke } from "@tauri-apps/api/core";
 import type { ChatAttachmentMeta } from "./types.ts";
 
 export type AttachmentKind = "image" | "file";
-export function preflight(file: File, kind: AttachmentKind) {
-  if (file.size > (kind === "image" ? 4 : 16) * 1024 * 1024)
+function checkSize(size: number, kind: AttachmentKind) {
+  if (size > (kind === "image" ? 4 : 16) * 1024 * 1024)
     throw Error(kind === "image" ? "attachment_image_large" : "attachment_file_large");
-  if (kind === "image" && !file.size) throw Error("attachment_image_type");
+  if (kind === "image" && !size) throw Error("attachment_image_type");
+}
+export function preflight(file: File, kind: AttachmentKind) {
+  checkSize(file.size, kind);
 }
 
 // The room owns a single stop-and-wait stream. A hidden thumbnail can cancel its queued read.
@@ -29,11 +32,13 @@ export class ChatTransfers {
     return this.queue(async () => {
       const header = new TextEncoder().encode(JSON.stringify({host_instance_id: this.host, kind,
         name: Array.from(file.name).slice(0,120).join(""), text, mentions, mention_all: mentionAll}));
-      const frame = new Uint8Array(4 + header.length + file.size);
+      const content = new Uint8Array(await file.arrayBuffer());
+      if (!this.active) throw Error("chat_unavailable");
+      checkSize(content.byteLength, kind);
+      const frame = new Uint8Array(4 + header.length + content.byteLength);
       new DataView(frame.buffer).setUint32(0, header.length, true);
       frame.set(header, 4);
-      frame.set(new Uint8Array(await file.arrayBuffer()), 4 + header.length);
-      if (!this.active) throw Error("chat_unavailable");
+      frame.set(content, 4 + header.length);
       await invoke("cmd_send_chat_attachment", frame);
     });
   }

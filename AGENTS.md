@@ -31,6 +31,7 @@
 | `desktop/mod.rs` | 全局静音快捷键管理器（`ShortcutManager`），注册失败时自动回滚至旧快捷键；非移动端 `cfg` 隔离 |
 | `room/mod.rs` | `RoomManager` 门面，管理 Host/Client 生命周期、Session 代次与外部事件转发 |
 | `room/protocol.rs` | 协议常量（`PROTOCOL_VERSION=1`、`CAPABILITIES`、`MAX_ROOM_MEMBERS=10`、`AUTH_TIMEOUT=5s`、`MAX_WS_MESSAGE_BYTES=128KiB`）、`SignalEnvelope`、事件数据结构与 `emit_*` 辅助函数 |
+| `room/{chat_files,chat_transfer}.rs` | 房主内存附件缓存、分片校验、逐片确认上传与按需单播下载 |
 | `room/auth.rs` | `RoomAuthenticator`（纯内存 16B `OsRng` 盐 + Argon2id、`spawn_blocking`、`Semaphore(2)` 并发保护）与 `IpRateLimiter`（2 次免费后 `2s→4s→8s→16s→32s→60s` 退避） |
 | `room/host/{mod,lifecycle,handshake,session,snapshot,outbox}.rs` | WSS 服务端、`HostRuntime`、5 步严格握手顺序（子网准入 → 限流 → `channel_id` → Argon2id → `try_register_peer`）、`from` 权威覆写、5s/15s 心跳巡检、`mesh_health` 孤岛检测 |
 | `room/client/{mod,handshake,session}.rs` | WSS 客户端握手（`auth_hello` -> `auth_ok` / `auth_err`）、`rtc_signal` / `profile_update` / `voice_state` / `mesh_health` 转发与心跳 |
@@ -54,6 +55,10 @@
 | `ui/{RincoApp.tsx,useAppAudio.ts,useLocalChannels.ts}` | 顶层路由、音频装配、本地频道持久化与导航 |
 | `ui/layout/{Sidebar,AppBanners}.tsx`、`ui/modals/AppModals.tsx` | 侧栏、全局告警与弹窗编排 |
 | `ui/home/`、`ui/friends/` | 快速通话、固定频道工作台、休眠频道和好友页 |
+| `session/{chatMentions,chatAttachments}.ts` | 聊天提及匹配、附件预检与房间级传输队列 |
+| `ui/ContextMenu.tsx` | 桌面右键菜单、键盘导航与原生文本编辑菜单放行 |
+| `ui/modals/CloseConfirmModal.tsx` | 桌面退出或隐藏到托盘的确认与选择记忆 |
+| `ui/room/ChatAttachmentView.tsx` | 附件按需加载、图片灯箱、下载和 Blob URL 回收 |
 | `ui/room/{VoiceRoomView,VoiceRoomHeader,MemberCard,VoiceDock,AudioSharePanel}.tsx` | 通话页、顶栏、成员卡片、设备及音频共享控件 |
 | `ui/modals/Settings*Tab.tsx`、`ui/diagnostics/{DiagnosticsView,DiagnosticsInspector}.tsx` | 音频、外观及网络设置，诊断与成员报告 |
 

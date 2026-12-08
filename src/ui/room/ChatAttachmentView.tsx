@@ -11,21 +11,26 @@ export function ChatAttachmentView({ meta, transfers, ref: actions }: {
   const { t } = useI18n();
   const ref = useRef<HTMLDivElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
-  const [visible, setVisible] = useState(typeof IntersectionObserver === "undefined");
+  const [seen, setSeen] = useState(typeof IntersectionObserver === "undefined");
   const [url, setUrl] = useState("");
   const [expanded, setExpanded] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const downloadJob = useRef<AbortController | null>(null);
-  const temporary = useRef(new Set<string>());
+  const temporary = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   useEffect(() => {
     if (!ref.current || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting));
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        setSeen(true);
+        observer.disconnect();
+      }
+    });
     observer.observe(ref.current);
     return () => observer.disconnect();
   }, []);
   useEffect(() => {
-    if (meta.kind !== "image" || !visible) return;
+    if (meta.kind !== "image" || !seen) return;
     const job = new AbortController();
     let src = "";
     setError("");
@@ -33,12 +38,17 @@ export function ChatAttachmentView({ meta, transfers, ref: actions }: {
       if (!job.signal.aborted) { src = URL.createObjectURL(blob); setUrl(src); }
     }).catch(err => { if (!job.signal.aborted) setError(String(err)); });
     return () => { job.abort(); if (src) URL.revokeObjectURL(src); setUrl(""); setExpanded(false); };
-  }, [meta, transfers, visible]);
+  }, [meta, transfers, seen]);
   useEffect(() => () => {
     downloadJob.current?.abort();
-    for (const src of temporary.current) URL.revokeObjectURL(src);
+    downloadJob.current = null;
+    for (const [src, timer] of temporary.current) {
+      clearTimeout(timer);
+      URL.revokeObjectURL(src);
+    }
     temporary.current.clear();
-  }, []);
+    setLoading(false);
+  }, [meta, transfers]);
   useEffect(() => { if (expanded) dialog.current?.showModal(); }, [expanded]);
 
   async function download() {
@@ -53,13 +63,16 @@ export function ChatAttachmentView({ meta, transfers, ref: actions }: {
         const blob = await transfers.fetch(meta, job.signal);
         if (job.signal.aborted) return;
         href = URL.createObjectURL(blob);
-        temporary.current.add(href);
-        setTimeout(() => { if (temporary.current.delete(href)) URL.revokeObjectURL(href); }, 1000);
+        const timer = setTimeout(() => {
+          temporary.current.delete(href);
+          URL.revokeObjectURL(href);
+        }, 60_000);
+        temporary.current.set(href, timer);
       }
       const link = document.createElement("a");
       link.href = href; link.download = meta.name; link.click();
     } catch (err) { if (!job.signal.aborted) setError(String(err)); }
-    finally { downloadJob.current = null; if (!job.signal.aborted) setLoading(false); }
+    finally { if (downloadJob.current === job) { downloadJob.current = null; setLoading(false); } }
   }
   useImperativeHandle(actions, () => ({ download }));
   const save = <button type="button" disabled={loading} onClick={download} className="text-accent">{t("chatDownload")}</button>;

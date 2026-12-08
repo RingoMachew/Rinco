@@ -242,8 +242,8 @@ export function Sidebar({
                     onClick={enter}
                     onContextMenu={event => openMenu(event, [
                       { label: t("contextEnterChannel"), action: enter },
-                      { label: t("contextCopyChannelId"), action: () => navigator.clipboard.writeText(ch.channelId) },
-                      { label: t("copyChannelName"), action: () => navigator.clipboard.writeText(ch.name) },
+                      { label: t("contextCopyChannelId"), copyText: ch.channelId },
+                      { label: t("copyChannelName"), copyText: ch.name },
                       { separator: true },
                       { label: t("deleteChannel"), danger: true, disabled: isHostingOrJoined,
                         action: () => onConfirmChannelDelete(ch.channelId) },

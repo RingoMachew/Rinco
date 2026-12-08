@@ -44,8 +44,8 @@ pub(crate) async fn handle_host_ws_stream<S, R: tauri::Runtime>(
     let (abort_tx, mut abort_rx) = tokio::sync::oneshot::channel::<()>();
     let last_seen = Arc::new(StdMutex::new(Instant::now()));
 
-    let (file_tx, file_rx) = mpsc::channel(1);
-    let uploads = super::super::chat_files::file_worker(runtime.clone(), app.clone(), file_tx);
+    let (file_tx, file_rx) = mpsc::channel(4);
+    let (uploads, file_worker) = super::super::chat_files::file_worker(runtime.clone(), app.clone(), file_tx);
     let write_task = writer::spawn(ws_sink, out_rx, avatar_rx, file_rx, out_tx.attachment_notices.subscribe(), app.clone(), remote_addr);
 
     let mut registered_peer_id: Option<String> = None;
@@ -346,7 +346,14 @@ pub(crate) async fn handle_host_ws_stream<S, R: tauri::Runtime>(
             }
             "chat_attach_init" | "chat_attach_chunk" | "chat_attach_get" => {
                 if let Some(id) = &registered_peer_id {
-                    let _ = uploads.try_send((id.clone(), env));
+                    if let Err(error) = uploads.try_send((id.clone(), env)) {
+                        let (_, request) = error.into_inner();
+                        if request.id.len() <= 64 {
+                            let reply = if request.msg_type == "chat_attach_get" { "chat_attach_chunk_data" } else { "chat_attach_ack" };
+                            out_tx.send_attachment_notice(SignalEnvelope::new(reply,
+                                json!({"request_id": request.id, "error": super::super::chat_files::BUSY})));
+                        }
+                    }
                 }
             }
             "chat_msg" => {
@@ -443,6 +450,8 @@ pub(crate) async fn handle_host_ws_stream<S, R: tauri::Runtime>(
         }
     }
 
+    file_worker.abort();
+    let _ = file_worker.await;
     drop(write_task);
 
     if let Some(peer_id) = registered_peer_id {

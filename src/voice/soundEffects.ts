@@ -36,9 +36,10 @@ export class MembershipSounds {
 const tones = { self_join: [392, 587], peer_join: [440, 523], peer_leave: [440, 330] };
 
 export function useSoundEffects(room: RoomStateSnapshot, audible: boolean, name: string | null,
-  outputDevice: string | null, volume: number) {
+  outputDevice: string | null, volume: number, soundRevision = 0) {
   const tracker = useRef(new MembershipSounds());
-  const output = useRef<{ ctx: AudioContext; ready: Promise<void> } | null>(null);
+  const output = useRef<{ ctx: AudioContext; ready: Promise<void>;
+    custom?: { name: string; buffer: Promise<AudioBuffer> } } | null>(null);
   const stop = useCallback(() => {
     const current = output.current;
     output.current = null;
@@ -52,9 +53,12 @@ export function useSoundEffects(room: RoomStateSnapshot, audible: boolean, name:
     previous.current = { active: room.active, outputDevice };
   }, [audible, room.active, outputDevice, stop]);
   useEffect(() => stop, [stop]);
+  useEffect(() => {
+    if (output.current) output.current.custom = undefined;
+  }, [name, soundRevision]);
   const play = useCallback(async (cue: Cue) => {
     if (!audible || !volume || typeof AudioContext === "undefined") return;
-    if (!output.current) {
+    if (!output.current || output.current.ctx.state === "closed") {
       const ctx = new AudioContext();
       const ready = outputDevice && "setSinkId" in ctx
         ? (ctx as AudioContext & { setSinkId(id: string): Promise<void> }).setSinkId(outputDevice)
@@ -70,10 +74,16 @@ export function useSoundEffects(room: RoomStateSnapshot, audible: boolean, name:
     if (current !== output.current) return;
     let buffer: AudioBuffer | undefined;
     if (name && cue !== "peer_leave") {
-      try {
-        const bytes = await invoke<ArrayBuffer>("cmd_load_custom_sound");
-        if (bytes.byteLength && current === output.current) buffer = await ctx.decodeAudioData(bytes);
-      } catch { /* Use the built-in cue for an unavailable file. */ }
+      if (current.custom?.name !== name) {
+        const buffer = invoke<ArrayBuffer>("cmd_load_custom_sound").then(bytes => ctx.decodeAudioData(bytes));
+        current.custom = { name, buffer };
+      }
+      const cached = current.custom;
+      try { buffer = await cached.buffer; }
+      catch {
+        if (current.custom === cached) current.custom = undefined;
+      }
+      if (buffer && current.custom !== cached) return;
     }
     if (current !== output.current) return;
     const start = ctx.currentTime + 0.04;

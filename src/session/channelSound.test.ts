@@ -40,6 +40,39 @@ test("idle preview and join cue survive entry and sink rejection, and leave rele
   assert.ok(contexts.every(c => c.closed));
 });
 
+test("custom cues share a decode and rebuild it on filename or context changes", async t => {
+  let reads = 0, decodes = 0, played = 0, revision = 0, preview, name = "first.wav";
+  const contexts = [];
+  globalThis.AudioContext = class {
+    state = "running";
+    currentTime = 0;
+    constructor() { contexts.push(this); }
+    async close() { this.state = "closed"; }
+    async resume() { assert.notEqual(this.state, "closed"); }
+    async decodeAudioData() { decodes++; return {}; }
+    createGain() { return {connect(){}, gain:{}}; }
+    createBufferSource() { return {connect(){}, start(){ played++; }}; }
+  };
+  t.after(() => { delete globalThis.AudioContext; });
+  const room = {active:false, peers:[]};
+  const render = mount(t, () => { preview = useSoundEffects(room, true, name, null, 1, revision); }, cmd => {
+    assert.equal(cmd, "cmd_load_custom_sound"); reads++; return new ArrayBuffer(8);
+  });
+  await render();
+  await Promise.all([preview(), preview()]);
+  assert.deepEqual([contexts.length, reads, decodes, played], [1, 1, 1, 2]);
+  name = "second.wav";
+  await render();
+  await preview();
+  await contexts[0].close();
+  await preview();
+  assert.deepEqual([contexts.length, reads, decodes, played], [2, 3, 3, 4]);
+  revision++;
+  await render();
+  await preview();
+  assert.deepEqual([contexts.length, reads, decodes, played], [2, 4, 4, 5]);
+});
+
 test("starting a dormant channel preserves its ID and peers cache the broadcast name", async t => {
   let room;
   const app = await mountApp(t, (cmd, args) => {

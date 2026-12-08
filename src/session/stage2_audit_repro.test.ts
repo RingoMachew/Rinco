@@ -119,7 +119,7 @@ test("an open report dialog is scoped to the current host instance", async t => 
     return null;
   }
   const render = mount(t, () => {
-    tree = View({ roomState: room, stats: { peerStats: [], iceConnectionState: "new" },
+    tree = View({ roomState: room, chat: { chatOpen: false }, stats: { peerStats: [], iceConnectionState: "new" },
       networkStatus: { ok: true }, adapters: [], iceRestartState: {status: "idle"}, theme: {} });
     return createElement(Header, {props: Children.toArray(tree.props.children).find(el => el.type?.name === "VoiceRoomHeader")});
   });

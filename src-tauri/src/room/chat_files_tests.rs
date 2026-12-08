@@ -72,7 +72,6 @@ fn reservations_timeouts_rate_and_fifo_bound_stored_and_inflight_bytes() {
     cache.begin("live", spec.clone(), false).unwrap();
     assert_eq!(cache.read("33", 0).unwrap_err(), EXPIRED);
     assert!(cache.read("34", 0).is_ok());
-    assert_eq!(cache.begin("live", init(1), false).unwrap_err(), BUSY);
     assert!(cache.append("live", &spec.upload_id, 1, &[0]).is_err());
     cache.uploads.get_mut("live").unwrap().touched -= WINDOW;
     cache.expire();
@@ -85,6 +84,23 @@ fn reservations_timeouts_rate_and_fifo_bound_stored_and_inflight_bytes() {
         cache.begin("live", init(1), true).unwrap_err(),
         "attachment_rate"
     );
+}
+
+#[test]
+fn replacement_uploads_count_toward_limit_and_preserve_verifying_reservations() {
+    let mut cache = HostAttachmentCache::default();
+    for _ in 0..5 {
+        let spec = init(CHUNK + 1);
+        cache.begin("peer", spec.clone(), false).unwrap();
+        assert!(cache.append("peer", &spec.upload_id, 0, &vec![0; CHUNK]).unwrap().is_none());
+    }
+    assert_eq!(cache.begin("peer", init(1), false).unwrap_err(), "attachment_rate");
+    let spec = init(1);
+    cache.begin("other", spec.clone(), false).unwrap();
+    assert!(cache.append("other", &spec.upload_id, 0, &[0]).unwrap().is_some());
+    assert_eq!(cache.begin("other", init(1), false).unwrap_err(), BUSY);
+    cache.discard_partial("other");
+    assert!(cache.uploads.contains_key("other"));
 }
 
 #[tokio::test]
@@ -122,6 +138,30 @@ async fn pinned_wss_attachment_chunks_and_authoritative_mentions() {
     };
     let (sender, _) = join(1).await.unwrap();
     let (receiver, _) = join(2).await.unwrap();
+    let peer = receiver.local_peer_id();
+    let (reply_tx, mut replies) = tokio::sync::mpsc::channel(1);
+    reply_tx.send(SignalEnvelope::new("fixture", json!({}))).await.unwrap();
+    let (requests, worker) = file_worker(host.clone(), Some(h.clone()), reply_tx);
+    for (index, data) in [(0, "!"), (1, "AA=="), (0, "")] {
+        let spec = init(1);
+        requests.send((peer.clone(), SignalEnvelope::new("chat_attach_init", json!(spec)))).await.unwrap();
+        if replies.capacity() == 0 && index == 0 && data == "!" {
+            // The worker has dequeued the request while its only reply slot is occupied.
+            tokio::time::timeout(Duration::from_secs(2), async {
+                while requests.capacity() != 4 { tokio::task::yield_now().await; }
+            }).await.unwrap();
+            assert_eq!(replies.recv().await.unwrap().msg_type, "fixture");
+        }
+        let ack = tokio::time::timeout(Duration::from_secs(2), replies.recv()).await.unwrap().unwrap();
+        assert_eq!(ack.payload["upload_id"], spec.upload_id);
+        let chunk = json!({"upload_id":spec.upload_id,"index":index,"data_base64":data});
+        requests.send((peer.clone(), SignalEnvelope::new("chat_attach_chunk", chunk))).await.unwrap();
+        let ack = tokio::time::timeout(Duration::from_secs(2), replies.recv()).await.unwrap().unwrap();
+        assert_eq!(ack.payload["error"], INVALID);
+        assert!(!host.state.read().await.files.uploads.contains_key(&peer));
+    }
+    drop(requests);
+    worker.await.unwrap();
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     apps[2].listen("room://chat", move |event| {
         let _ = tx.send(event.payload().to_owned());
