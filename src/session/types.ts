@@ -241,7 +241,19 @@ export interface MemberReportEvent {
   metrics: MemberReportMetrics;
 }
 
+export interface ChatAttachmentMeta {
+  id: string;
+  kind: "image" | "file";
+  name: string;
+  mime: string;
+  size: number;
+  sha256: string;
+}
+
 export interface ChatMessageEvent {
+  mentions?: string[];
+  mention_all?: boolean;
+  attachment?: ChatAttachmentMeta;
   id: string;
   ts: string;
   host_instance_id: string;

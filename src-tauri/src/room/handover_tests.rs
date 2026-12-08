@@ -509,7 +509,7 @@ async fn authenticated_chat_reaches_host_sender_and_other_member() {
         "from_nickname":"wrong","from_device_fp":"wrong","id":"wrong","ts":"wrong","host_instance_id":"wrong"}))).unwrap();
     let fp = host.snapshot().await.peers.into_iter().find(|p| p.peer_id == alice.local_peer_id()).unwrap().device_fp;
     for sender in ["Alice", "A"] {
-        if sender == "A" { host.chat(Some(apps[0].handle()), &host.local_peer_id, "hi").await.unwrap(); }
+        if sender == "A" { host.chat(Some(apps[0].handle()), &host.local_peer_id, "hi".into(), None).await.unwrap(); }
         let mut ids = Vec::new();
         for inbox in &mut inboxes {
             let event = tokio::time::timeout(Duration::from_secs(3), inbox.recv()).await.unwrap().unwrap();

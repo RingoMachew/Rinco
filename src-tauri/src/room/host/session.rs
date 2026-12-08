@@ -44,7 +44,9 @@ pub(crate) async fn handle_host_ws_stream<S, R: tauri::Runtime>(
     let (abort_tx, mut abort_rx) = tokio::sync::oneshot::channel::<()>();
     let last_seen = Arc::new(StdMutex::new(Instant::now()));
 
-    let write_task = writer::spawn(ws_sink, out_rx, avatar_rx, app.clone(), remote_addr);
+    let (file_tx, file_rx) = mpsc::channel(1);
+    let uploads = super::super::chat_files::file_worker(runtime.clone(), app.clone(), file_tx);
+    let write_task = writer::spawn(ws_sink, out_rx, avatar_rx, file_rx, out_tx.attachment_notices.subscribe(), app.clone(), remote_addr);
 
     let mut registered_peer_id: Option<String> = None;
     let mut abort_tx_opt = Some(abort_tx);
@@ -342,9 +344,17 @@ pub(crate) async fn handle_host_ws_stream<S, R: tauri::Runtime>(
                     }
                 }
             }
+            "chat_attach_init" | "chat_attach_chunk" | "chat_attach_get" => {
+                if let Some(id) = &registered_peer_id {
+                    let _ = uploads.try_send((id.clone(), env));
+                }
+            }
             "chat_msg" => {
                 if let Some(sender) = registered_peer_id.as_deref() {
-                    let result = runtime.chat(app.as_ref(), sender, env.payload["text"].as_str().unwrap_or("")).await;
+                    let result = match serde_json::from_value(env.payload) {
+                        Ok(draft) => runtime.chat(app.as_ref(), sender, draft, None).await,
+                        Err(_) => Err("chat_empty".into()),
+                    };
                     let _ = out_tx.send(SignalEnvelope::new("chat_result", json!({
                         "request_id": env.id, "error": result.err()
                     })));

@@ -2,6 +2,8 @@ pub mod audio_share;
 pub mod auth;
 pub mod avatar;
 pub mod chat;
+pub mod chat_files;
+pub(crate) mod chat_transfer;
 pub mod client;
 pub mod host;
 pub mod handover;
@@ -285,10 +287,10 @@ impl RoomManager {
         }
     }
 
-    pub async fn send_chat_message(&self, app: &AppHandle, text: String) -> Result<(), String> {
+    pub async fn send_chat_message(&self, app: &AppHandle, draft: chat::Draft) -> Result<(), String> {
         match self.active_session().await {
-            ActiveSession::Host(host) => host.chat(Some(app), &host.local_peer_id, &text).await,
-            ActiveSession::Peer(peer) => peer.send_chat(text).await,
+            ActiveSession::Host(host) => host.chat(Some(app), &host.local_peer_id, draft, None).await,
+            ActiveSession::Peer(peer) => peer.send_chat(draft).await,
             ActiveSession::Idle => Err("chat_unavailable".into()),
         }
     }

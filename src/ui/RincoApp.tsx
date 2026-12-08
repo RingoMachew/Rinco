@@ -153,7 +153,9 @@ export function RincoApp() {
 
   return (
     <I18nProvider language={language}>
-    <div className="h-screen w-screen overflow-hidden flex bg-base text-fg">
+    <div onDragOver={e => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }}
+      onDrop={e => { if (e.dataTransfer.files.length) e.preventDefault(); }}
+      className="h-screen w-screen overflow-hidden flex bg-base text-fg">
       <Sidebar
         friendRequestCount={friends.incomingRequests.length}
         activeView={activeView}

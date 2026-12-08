@@ -206,8 +206,11 @@ pub(crate) async fn cmd_update_voice_state(
 }
 
 #[tauri::command]
-pub(crate) async fn cmd_send_chat_message(app: AppHandle, state: State<'_, AppState>, text: String) -> Result<(), String> {
-    state.room.send_chat_message(&app, text).await
+pub(crate) async fn cmd_send_chat_message(app: AppHandle, state: State<'_, AppState>, text: String,
+    mentions: Option<Vec<String>>, mention_all: Option<bool>) -> Result<(), String> {
+    state.room.send_chat_message(&app, crate::room::chat::Draft {
+        text, mentions: mentions.unwrap_or_default(), mention_all: mention_all.unwrap_or_default()
+    }).await
 }
 
 #[tauri::command]
@@ -236,4 +239,24 @@ pub(crate) async fn cmd_send_rtc_signal(
     data: Value,
 ) -> Result<(), String> {
     state.room.send_rtc_signal(kind, to, generation, data).await
+}
+
+// Binary IPC: four little-endian header-length bytes, UTF-8 JSON metadata, then file bytes.
+#[tauri::command]
+pub(crate) async fn cmd_send_chat_attachment(app: AppHandle, state: State<'_, AppState>,
+    request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(body) = request.body() else { return Err("attachment_invalid".into()); };
+    let len = body.get(..4).and_then(|b| b.try_into().ok()).map(u32::from_le_bytes)
+        .filter(|n| *n <= 8192).ok_or("attachment_invalid")? as usize;
+    let header = body.get(4..4+len).ok_or("attachment_invalid")?;
+    let draft: crate::room::chat_transfer::AttachmentDraft = serde_json::from_slice(header).map_err(|_| "attachment_invalid")?;
+    let bytes = &body[4+len..];
+    crate::room::chat_files::check_size(&draft.kind, bytes.len())?;
+    state.room.send_file(&app, draft, bytes.to_vec()).await
+}
+
+#[tauri::command]
+pub(crate) async fn cmd_fetch_chat_attachment(state: State<'_, AppState>, host_instance_id: String,
+    attachment: crate::room::ChatAttachmentMeta) -> Result<tauri::ipc::Response, String> {
+    state.room.fetch_file(host_instance_id, attachment).await.map(tauri::ipc::Response::new)
 }

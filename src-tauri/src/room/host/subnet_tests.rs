@@ -22,6 +22,7 @@ async fn make_subnet_test_host(allowed_subnet: Option<(Ipv4Addr, u8)>) -> Arc<Ho
             audio_share: Default::default(),
             show_member_count: true,
             avatars: Default::default(),
+            files: Default::default(),
             host_chat_window: Default::default(),
             friend_requests: Default::default(),
             pending_handover: None,

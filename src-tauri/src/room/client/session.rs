@@ -131,6 +131,7 @@ pub(super) async fn handle_peer_incoming<R: tauri::Runtime>(
                 }
             }
         }
+        "chat_attach_ack" | "chat_attach_chunk_data" => runtime.files.receive(env),
         "chat_result" => runtime.finish_chat(&env.payload),
         "friend_req" | "friend_resp" => {
             let _ = runtime.receive_friend(app, &env).await;

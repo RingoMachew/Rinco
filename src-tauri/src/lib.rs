@@ -90,6 +90,8 @@ pub fn run() {
             commands::settings::cmd_load_recent_rooms,
             commands::settings::cmd_remove_recent_room,
             commands::rooms::cmd_send_chat_message,
+            commands::rooms::cmd_send_chat_attachment,
+            commands::rooms::cmd_fetch_chat_attachment,
             commands::rooms::cmd_send_member_report,
             commands::rooms::cmd_parse_invite,
             commands::rooms::cmd_start_host,

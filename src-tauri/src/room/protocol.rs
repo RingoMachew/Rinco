@@ -9,7 +9,7 @@ use uuid::Uuid;
 fn default_true() -> bool { true }
 
 pub const PROTOCOL_VERSION: u8 = 1;
-pub const CAPABILITIES: [&str; 6] = ["voice_mesh_v1", "host_handover_v1", "friends_v1", "room_chat_v1", "avatars_v1", "audio_share_v1"];
+pub const CAPABILITIES: [&str; 7] = ["voice_mesh_v1", "host_handover_v1", "friends_v1", "room_chat_v1", "avatars_v1", "audio_share_v1", "room_chat_files_v1"];
 pub const MAX_ROOM_MEMBERS: usize = 10;
 
 pub const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
@@ -223,7 +223,23 @@ pub fn emit_friend_event<R: tauri::Runtime>(app: &AppHandle<R>, event: &FriendEv
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChatAttachmentMeta {
+    pub id: String,
+    pub kind: String,
+    pub name: String,
+    pub mime: String,
+    pub size: usize,
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatMessageEvent {
+    #[serde(default)]
+    pub mentions: Vec<String>,
+    #[serde(default)]
+    pub mention_all: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachment: Option<ChatAttachmentMeta>,
     pub id: String,
     pub ts: String,
     pub host_instance_id: String,

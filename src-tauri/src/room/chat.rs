@@ -4,7 +4,7 @@ use std::{collections::VecDeque, time::{Duration, Instant}};
 use tauri::{AppHandle, Runtime};
 use tokio::sync::oneshot;
 
-fn clean(text: &str) -> Result<String, String> {
+pub(super) fn clean(text: &str) -> Result<String, String> {
     let filtered: String = text.chars().filter(|c| *c == '\n' || !c.is_control()).collect();
     let mut result = String::new();
     let mut blank = false;
@@ -35,29 +35,63 @@ impl ChatWindow {
     }
 }
 
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct Draft {
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub mention_all: bool,
+    #[serde(default)]
+    pub mentions: Vec<String>,
+}
+
+impl From<&str> for Draft {
+    fn from(text: &str) -> Self { Self { text: text.into(), ..Default::default() } }
+}
+
+pub(super) fn filter_mentions(ids: Vec<String>, state: &super::host::HostState, host: &str, sender: &str) -> Vec<String> {
+    let mut mentions = Vec::new();
+    for id in ids {
+        if id != sender && (id == host || state.peers.contains_key(&id)) && !mentions.contains(&id) {
+            mentions.push(id);
+            if mentions.len() == 10 { break; }
+        }
+    }
+    mentions
+}
+
 impl HostRuntime {
-    pub(super) async fn chat<R: Runtime>(&self, app: Option<&AppHandle<R>>, sender: &str, raw: &str) -> Result<(), String> {
-        let text = clean(raw)?;
-        let (nickname, fp, recipients) = {
+    pub(super) async fn chat<R: Runtime>(&self, app: Option<&AppHandle<R>>, sender: &str, draft: Draft,
+        attachment: Option<ChatAttachmentMeta>) -> Result<(), String> {
+        let text = match clean(&draft.text) {
+            Err(e) if attachment.is_some() && e == "chat_empty" => String::new(),
+            result => result?,
+        };
+        let (nickname, fp, mentions, recipients) = {
             let mut state = self.state.write().await;
             let (nickname, fp) = if sender == self.local_peer_id {
-                state.host_chat_window.admit(Instant::now())?;
+                if attachment.is_none() { state.host_chat_window.admit(Instant::now())?; }
                 (state.local_profile.0.clone(), Some(self.device_fp.clone()))
             } else {
                 let peer = state.peers.get_mut(sender).filter(|p| p.chat_ready).ok_or("chat_unavailable")?;
-                peer.chat_window.admit(Instant::now())?;
+                if attachment.is_none() { peer.chat_window.admit(Instant::now())?; }
                 (peer.summary.nickname.clone(), peer.summary.device_fp.clone())
             };
-            let recipients = state.peers.values().filter(|p| p.chat_ready).map(|p| p.tx.clone()).collect::<Vec<_>>();
-            (nickname, fp, recipients)
+            let mentions = filter_mentions(draft.mentions, &state, &self.local_peer_id, sender);
+            let recipients = state.peers.values().filter(|p| p.chat_ready && (attachment.is_none() ||
+                p.summary.capabilities.iter().any(|c| c == "room_chat_files_v1"))).map(|p| p.tx.clone()).collect::<Vec<_>>();
+            (nickname, fp, mentions, recipients)
         };
         let event = ChatMessageEvent {
             id: uuid::Uuid::new_v4().to_string(), ts: chrono::Utc::now().to_rfc3339(),
             host_instance_id: self.host_instance_id.clone(), from_peer_id: sender.to_owned(),
-            from_nickname: nickname, from_device_fp: fp, text,
+            from_nickname: nickname, from_device_fp: fp, text, mentions, mention_all: draft.mention_all, attachment,
         };
         let envelope = SignalEnvelope::new("chat_msg", json!(&event));
-        for tx in recipients { let _ = tx.send(envelope.clone()); }
+        for tx in recipients {
+            if event.attachment.is_some() { tx.send_attachment_notice(envelope.clone()); }
+            else { let _ = tx.send(envelope.clone()); }
+        }
         if let Some(app) = app { emit_chat_message(app, &event); }
         Ok(())
     }
@@ -66,8 +100,9 @@ impl HostRuntime {
 pub(super) type PendingChat = (String, oneshot::Sender<Result<(), String>>);
 
 impl PeerRuntime {
-    pub(super) async fn send_chat(&self, text: String) -> Result<(), String> {
-        let env = SignalEnvelope::new("chat_msg", json!({"text": clean(&text)?}));
+    pub(super) async fn send_chat(&self, mut draft: Draft) -> Result<(), String> {
+        draft.text = clean(&draft.text)?;
+        let env = SignalEnvelope::new("chat_msg", json!(draft));
         let id = env.id.clone();
         let (tx, rx) = oneshot::channel();
         {

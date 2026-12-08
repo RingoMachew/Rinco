@@ -174,7 +174,7 @@ export function VoiceRoomHeader({
         {supportsChat && <button type="button" onClick={chat.toggle} aria-expanded={chat.chatOpen}
           className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle px-2 py-1.5 text-xs text-fg">
           <IconMessage size={14} />{t("roomChat")}
-          {chat.unreadCount > 0 && <span className="rounded-full bg-highest px-1.5">{chat.unreadCount}</span>}
+          {chat.unreadCount > 0 && <span className={chat.unreadMentions ? "rounded-full bg-accent px-1.5 text-accent-on" : "rounded-full bg-highest px-1.5"}>{chat.unreadMentions > 0 && "@ "}{chat.unreadCount}</span>}
         </button>}
 
         <button

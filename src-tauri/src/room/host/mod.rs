@@ -37,6 +37,7 @@ pub struct ConnectedPeer {
 }
 
 pub struct HostState {
+    pub files: super::chat_files::HostAttachmentCache,
     pub audio_share: super::audio_share::AudioShareState,
     pub show_member_count: bool,
     pub avatars: super::avatar::HostAvatars,
@@ -91,6 +92,7 @@ use handshake::handle_host_client;
 impl HostState {
     fn remove_peer_locked(&mut self, pid: &str) -> Option<ConnectedPeer> {
         let removed = self.peers.remove(pid)?;
+        self.files.forget(pid);
         self.prune_avatars();
         self.audio_share.forget(pid);
         self.friend_requests.forget(pid);
@@ -328,6 +330,7 @@ impl HostRuntime {
         }
         let mut st = self.state.write().await;
         st.peers.clear();
+        st.files = Default::default();
         st.avatars = Default::default();
         st.mesh_reports.clear();
     }

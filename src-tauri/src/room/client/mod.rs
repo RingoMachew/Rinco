@@ -36,6 +36,7 @@ pub struct PeerRuntime {
     pub(super) committed: watch::Sender<(String, Option<super::audio_share::AudioShareState>)>,
     local_peer_id: StdMutex<String>,
     pub state: RwLock<RoomStateSnapshot>,
+    pub(super) files: super::chat_transfer::PeerTransfers,
     pub(super) chat_reply: StdMutex<Option<super::chat::PendingChat>>,
     outbound: StdMutex<Outbound>,
     retry: Notify,
@@ -195,6 +196,7 @@ pub(super) async fn prepare_peer<R: tauri::Runtime>(
         committed: watch::channel((String::new(), None)).0,
         local_peer_id: StdMutex::new(hs.assigned_peer_id),
         state: RwLock::new(initial_snap.clone()),
+        files: Default::default(),
         chat_reply: Default::default(),
         outbound: StdMutex::new(Outbound {
             tx: Some(out_tx),

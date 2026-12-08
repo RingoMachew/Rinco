@@ -138,6 +138,7 @@ pub(crate) async fn prepare_host_runtime<R: tauri::Runtime>(
             audio_share: channel.audio_share.policy_only(clamped_max),
             show_member_count: channel.show_member_count.unwrap_or(true),
             avatars: super::super::avatar::HostAvatars::new(avatar, channel_avatar),
+            files: Default::default(),
             host_chat_window: Default::default(),
             friend_requests: Default::default(),
             pending_handover: None,
@@ -234,7 +235,8 @@ pub(crate) async fn prepare_host_runtime<R: tauri::Runtime>(
                     let env = SignalEnvelope::new("ping", json!({ "ts": ts }));
                     let mut timed_out_peers: Vec<String> = Vec::new();
                     {
-                        let st = rt_ping.state.read().await;
+                        let mut st = rt_ping.state.write().await;
+                        st.files.expire();
                         for (pid, peer) in &st.peers {
                             let elapsed = peer
                                 .last_seen

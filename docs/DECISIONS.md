@@ -161,3 +161,11 @@
 - `room://member-report` 发往房主前端，字段为 `id, ts, host_instance_id, from_peer_id, from_nickname, note, metrics`。诊断页仅保留当前房主实例最近 100 条。
 - `desktop://close-requested` 仅在询问模式下发送至主窗口，取消关闭后显示并聚焦窗口，等待用户选择。托盘菜单退出始终直接退出。
 - `desktop://force-mute` 的 `reason` 为 `session_lock` 或 `system_suspend`。解锁和恢复时，`desktop://mute-guard-released` 携带相同的 `reason`，分别解除锁屏或休眠保护。全部保护解除后，房内仍须显式开麦，空闲时下次入房使用 `default_unmuted_on_join`。
+
+### 房内聊天提及与附件（WP-3L.2）
+
+- 已认证的 `chat_msg` 与 `room://chat` 支持 `mentions`（在房权威成员 ID，最多 10 个，排除发送者）和 `mention_all`，旧消息默认空数组和 false。`cmd_send_chat_message(text, mentions?, mentionAll?)` 保持纯文本兼容。
+- 新能力 `room_chat_files_v1` 在原 TLS 1.3 固定指纹连接上启用附件。成员上传先发 `chat_attach_init`，再逐片发 `chat_attach_chunk`。每一步必须收到关联原信封 ID 的 `chat_attach_ack`，末片确认表示校验和发布已完成。房主使用同一校验和缓存直接发布。
+- `chat_msg.attachment` 仅向支持附件的成员广播 `id, kind, name, mime, size, sha256`。接收者逐片发 `chat_attach_get`，房主单播 `chat_attach_chunk_data`。每连接使用单槽附件请求和回复队列，后台任务独立处理分片，信令优先。元信息通知也有独立的 32 条窗口，慢读成员落后超过该窗口时跳过最旧通知。原始分片最大 64 KiB，帧上限仍为 128 KiB。过期返回 `attachment_expired`。
+- 图片按 PNG、JPEG、WebP、GIF 签名校验，最大 4 MiB。普通文件最大 16 MiB，按二进制下载。每成员 30 秒最多发起 5 次、同时 1 个上传。房主为在途上传预留容量，与已完成附件共用 64 MiB 预算。已完成附件最多 32 个，按完成顺序淘汰。上传空闲 30 秒过期。缓存随房主实例销毁。
+- `cmd_send_chat_attachment` 使用二进制 IPC，前 4 字节为小端元数据长度，后接 UTF-8 JSON（房主实例、类别、文件名、配文及提及）和原始文件字节。`cmd_fetch_chat_attachment(hostInstanceId, attachment)` 核验大小、SHA-256 与类型后返回二进制响应。正文不写入磁盘和日志。
