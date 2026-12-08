@@ -104,6 +104,20 @@ export function useFriends(room: RoomStateSnapshot, loaded: boolean, t: Translat
     if (fp && byFingerprint.has(fp)) changeFriendVolume(fp, volume);
     else setPeerVolume(id, volume);
   }
+  const volumeBeforeMute = useMemo(() => new Map<string, number>(),
+    [room.active, room.host_instance_id, room.local_peer_id]);
+  function setRoomVolume(id: string, volume: number) {
+    volumeBeforeMute.delete(id);
+    changeRoomVolume(id, volume);
+  }
+  function toggleRoomMute(id: string) {
+    const volume = peerVolumes[id] ?? 1;
+    if (volume === 0) setRoomVolume(id, volumeBeforeMute.get(id) ?? 1);
+    else {
+      volumeBeforeMute.set(id, volume);
+      changeRoomVolume(id, 0);
+    }
+  }
   function removeFriend(deviceFp: string) {
     clearDraft(deviceFp);
     return run(async () => {
@@ -115,7 +129,7 @@ export function useFriends(room: RoomStateSnapshot, loaded: boolean, t: Translat
   const friendFeedback = error ? describeError(t, error) : response ?
     t(response.accepted ? "friendAccepted" : "friendDeclined", {name: response.from_nickname}) : null;
   return { ...requests, friends, byFingerprint, myCard, refresh, refreshCard, addFriendByCard, updateFriend,
-    removeFriend, changeFriendVolume, changeRoomVolume, friendFeedback, hasError: !!error, onError,
+    removeFriend, changeFriendVolume, changeRoomVolume: setRoomVolume, toggleRoomMute, friendFeedback, hasError: !!error, onError,
     dismissFeedback: () => { setError(""); requests.clearResponse(); } };
 }
 

@@ -1,6 +1,10 @@
 import type { ChatMessageEvent, FriendRecord, PeerSummary } from "./types.ts";
 
 export interface MentionToken { id: string | null; label: string; start: number }
+export function mentionLabel(peer: PeerSummary, friends: Map<string, FriendRecord>) {
+  return friends.get(peer.device_fp ?? "")?.note || peer.nickname || peer.peer_id;
+}
+
 export function mentionTrigger(text: string, caret: number) {
   const match = /(?:^|\s)@([^\s@]*)$/u.exec(text.slice(0, caret));
   return match ? { start: caret - match[1].length - 1, query: match[1] } : null;
@@ -15,7 +19,7 @@ export function mentionChoices(peers: PeerSummary[], friends: Map<string, Friend
   for (const p of peers) {
     const note = friends.get(p.device_fp ?? "")?.note;
     if (p.peer_id !== self && [note, p.nickname, p.peer_id].some(s => s?.toLowerCase().includes(q)))
-      result.push({id: p.peer_id, label: note || p.nickname || p.peer_id, avatar: p.avatar_hash});
+      result.push({id: p.peer_id, label: mentionLabel(p, friends), avatar: p.avatar_hash});
   }
   return result;
 }

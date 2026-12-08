@@ -48,10 +48,17 @@ export async function mountApp(t, ipc = () => [], renderScreens, stressConfig = 
   const App = component("src/ui/RincoApp.tsx", "RincoApp");
   const Modal = component("src/ui/modals/HandoverModal.tsx", "HandoverModal");
   const calls = [], tracks = [], connections = [];
-  let tree, dialog;
+  const layoutTrees = new Map();
+  let tree, dialog, menuTree;
   function Form(props) { dialog = Modal(props); return null; }
+  function Menus({node, children}) {
+    const content = node.type(node.props);
+    menuTree = Children.toArray(content.props.children).slice(1);
+    return createElement(content.type, {value: content.props.value}, children);
+  }
   function Layout({node}) {
     const content = node.type(node.props);
+    layoutTrees.set(node.type.name, content);
     renderedChildren.set(node.props, content);
     if (renderScreens) return renderScreens(content);
     const form = findProps(content, p => typeof p.onRequest === "function");
@@ -67,7 +74,8 @@ export async function mountApp(t, ipc = () => [], renderScreens, stressConfig = 
   const render = mount(t, () => {
     tree = App();
     dialog = null;
-    return createElement(tree.type, { language: tree.props.language }, layouts(tree), renderScreens?.(tree));
+    return createElement(tree.type, { language: tree.props.language },
+      createElement(Menus, {node: tree.props.children}, layouts(tree), renderScreens?.(tree)));
   }, (cmd, args) => {
     calls.push({ cmd, args });
     if (cmd === "cmd_request_handover") return "transfer";
@@ -92,7 +100,8 @@ export async function mountApp(t, ipc = () => [], renderScreens, stressConfig = 
   }) });
   t.after(() => { delete globalThis.document; delete globalThis.RTCPeerConnection; delete navigator.mediaDevices; });
   await render();
-  const props = pred => findProps(tree, pred);
+  const props = pred => findProps(tree, pred) ??
+    [...layoutTrees.values(), ...menuTree].map(node => findProps(node, pred)).find(Boolean);
   const idle = props(p => p.activeView).roomState;
   const peer = (id, role, nickname) => ({ peer_id: id, role, nickname, capabilities: ["host_handover_v1"] });
   const room = { ...idle, active: true, role: "host", mode: "persistent", host_instance_id: "old",

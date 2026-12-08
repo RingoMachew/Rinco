@@ -36,7 +36,9 @@ export interface VoiceRoomViewProps {
   onSendReport: (note: string, metrics: MemberReportMetrics) => Promise<void>;
   onViewReports: () => void;
   onDismissReport: () => void;
-  onTransferHost: () => void;
+  onTransferHost: (peerId?: string) => void;
+  onOpenAudioSettings: () => void;
+  onViewFriend: (fingerprint: string) => void;
   transferPending: boolean;
   onShowCount: (show: boolean) => void;
   channelDisplayName?: string;
@@ -78,6 +80,8 @@ export function VoiceRoomView({
   channelDisplayName, channelPicture, onPicture, onShowCount,
   transferPending,
   onTransferHost,
+  onOpenAudioSettings,
+  onViewFriend,
   roomState,
   stats,
   adapters,
@@ -112,8 +116,13 @@ export function VoiceRoomView({
   const { language, t } = useI18n();
   const [reportOpen, setReportOpen] = useState(false);
   const [showShare, setShowShare] = useState(false);
+  const [mentionRequest, setMentionRequest] = useState<{ peerId: string; host: string } | null>(null);
   const supportsShare = roomState.role === "host" || !!roomState.audio_share;
   const supportsChat = roomState.role === "host" || roomState.peers.some(p => p.role === "host" && p.capabilities?.includes("room_chat_v1"));
+  const mentionMember = (peerId: string) => {
+    setMentionRequest({ peerId, host: roomState.host_instance_id });
+    chat.open();
+  };
   const speaking = useSpeakingMembers(roomState, muted, sampleMemberAmplitude);
   useEffect(() => { setReportOpen(false); }, [
     roomState.host_instance_id, roomState.channel_id, roomState.local_peer_id, roomState.active,
@@ -210,10 +219,12 @@ export function VoiceRoomView({
         <div className="flex-1 flex flex-col min-h-0 min-w-0">
           <div className="flex-1 overflow-y-auto p-5">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 max-w-5xl mx-auto">
-              {roomState.peers.map(peer => <MemberCard key={peer.peer_id} peer={peer}
+              {roomState.peers.map(peer => <MemberCard key={roomState.host_instance_id + ":" + peer.peer_id} peer={peer}
                 pStats={peerStatsMap.get(peer.peer_id)} isSpeaking={speaking.has(peer.peer_id)}
+                onMention={supportsChat ? mentionMember : undefined}
                 {...{primaryRtt, roomState, friends, avatars, muted, deafened, muteShortcut,
-                  peerVolumes, onBlockShare, onSetPeerVolume}} />)}
+                  peerVolumes, onBlockShare, onSetPeerVolume, onToggleMute, onToggleDeafen,
+                  onOpenAudioSettings, onViewFriend, onTransferHost, transferPending}} />)}
             </div>
           </div>
 
@@ -264,6 +275,8 @@ export function VoiceRoomView({
         </div>
 
         {supportsChat && chat.chatOpen && <ChatPanel key={roomState.host_instance_id} chat={chat}
+          mentionPeerId={mentionRequest?.host === roomState.host_instance_id ? mentionRequest.peerId : undefined}
+          onMentionHandled={() => setMentionRequest(null)}
           peers={roomState.peers} avatars={avatars} friends={friends.byFingerprint} reconnecting={roomState.signaling_reconnecting === true} />}
       </div>
     </div>

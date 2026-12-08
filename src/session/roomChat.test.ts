@@ -1,7 +1,171 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { act } from "react";
-import { event, mountScreens } from "./appTestHarness.mjs";
+import { component, event, mountScreens } from "./appTestHarness.mjs";
+
+const menuItem = (app, label) => app.props(p => p.role === "menuitem" && p.children === label);
+const click = item => act(async () => item.onClick());
+const rightClick = target => act(async () => target.onContextMenu({
+  clientX: 50, clientY: 50,
+  currentTarget: { isConnected: true, focus() {} },
+  target: {}, preventDefault() { this.defaultPrevented = true; },
+}));
+
+function mockClipboard(t) {
+  const copied = [];
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+    async writeText(text) { copied.push(text); },
+  } });
+  t.after(() => { delete navigator.clipboard; });
+  return copied;
+}
+
+test("context menus flip within the viewport and dismiss without disabling text editing", async t => {
+  const place = component("src/ui/ContextMenu.tsx", "placeContextMenu");
+  assert.deepEqual(place(790, 590, 180, 120, 800, 600), {left:610, top:470});
+  assert.deepEqual(place(0, 1, 120, 100, 800, 600), {left:8, top:8});
+  const app = await mountScreens(t, ["VoiceRoomView", "ChatPanel"]);
+  await event("room://state", {...app.room, mode:"ephemeral"});
+  const menu = () => app.props(p => p.role === "menu");
+  let selected = "";
+  window.getSelection = () => selected;
+  const context = async (closest = () => null) => {
+    const event = new Event("contextmenu", {cancelable:true});
+    Object.defineProperty(event, "target", {value: {closest}});
+    await act(async () => document.dispatchEvent(event));
+    return event.defaultPrevented;
+  };
+  assert.equal(await context(), true);
+  for (const selector of ["input", "textarea", "[contenteditable=true]"]) {
+    assert.equal(await context(query => query.includes(selector) ? {} : null), false);
+  }
+  selected = "message selection";
+  assert.equal(await context(), false);
+  selected = "";
+
+  const member = app.find("MemberCard", p => p.onContextMenu);
+  await rightClick(member);
+  assert.ok(menu());
+  const focused = [];
+  const buttons = ["first", "last"].map(name => ({focus: () => focused.push(name)}));
+  Object.defineProperty(document, "activeElement", {value: buttons[0]});
+  const arrow = key => menu().onKeyDown({key, preventDefault() {},
+    currentTarget:{querySelectorAll: selector => {
+      assert.equal(selector, "button:not(:disabled)");
+      return buttons;
+    }}});
+  arrow("ArrowDown");
+  arrow("ArrowUp");
+  assert.deepEqual(focused, ["last", "last"]);
+  const escape = Object.assign(new Event("keydown", {cancelable:true}), {key:"Escape"});
+  await act(async () => document.dispatchEvent(escape));
+  assert.equal(escape.defaultPrevented, true);
+  assert.equal(menu(), undefined);
+  await rightClick(member);
+  await act(async () => document.dispatchEvent(new Event("pointerdown")));
+  assert.equal(menu(), undefined);
+  await rightClick(member);
+  await act(async () => window.dispatchEvent(new Event("scroll")));
+  assert.equal(menu(), undefined);
+  await rightClick(member);
+  await act(async () => window.dispatchEvent(new Event("blur")));
+  assert.equal(menu(), undefined);
+  await rightClick(member);
+  assert.equal(await context(), true);
+  assert.equal(menu(), undefined);
+});
+
+test("member and message menus share one instance and preserve the active mesh", async t => {
+  const copied = mockClipboard(t);
+  const fp = "a".repeat(64);
+  const app = await mountScreens(t, ["VoiceRoomView", "ChatPanel", "FriendsView", "HandoverModal"], (cmd, args) => {
+    if (cmd === "cmd_load_friends") return [{device_fp:fp, note:"Squad", nickname:"Charlie", preferred_volume:1}];
+    if (cmd === "cmd_update_friend") return {device_fp:fp, note:"Squad", preferred_volume:args.preferredVolume};
+    return [];
+  });
+  const room = {...app.room, mode:"ephemeral", peers:[...app.room.peers,
+    {peer_id:"c", role:"peer", nickname:"Charlie", device_fp:fp, capabilities:["host_handover_v1"]}]};
+  await event("room://state", room);
+  const connections = [...app.connections];
+  const tracks = [...app.tracks];
+  const member = () => app.find("MemberCard", p => p.onContextMenu);
+  const volume = () => app.find("MemberCard", p => p.type === "range");
+  const action = async label => { await rightClick(member()); await click(menuItem(app, label)); };
+  await act(async () => volume().onChange({target:{value:"1.5"}}));
+  await action("Mute member");
+  assert.equal(volume().value, 0);
+  await action("Unmute member");
+  assert.equal(volume().value, 1.5);
+  await action("Reset volume to 100%");
+  assert.equal(volume().value, 1);
+  await act(async () => volume().onChange({target:{value:"0"}}));
+  await action("Unmute member");
+  assert.equal(volume().value, 1);
+  await rightClick(member());
+  assert.equal(menuItem(app, "Reset volume to 100%").disabled, true);
+  await action("Block audio sharing");
+  assert.deepEqual(app.calls.find(c => c.cmd === "cmd_set_peer_audio_share_blocked")?.args, {peerId:"c", blocked:true});
+  await action("Transfer host to this member");
+  assert.equal(app.find("HandoverModal", p => p.autoFocus && p.onChange).value, "c");
+  assert.ok(!app.calls.some(c => c.cmd === "cmd_request_handover"));
+  await click(app.button("HandoverModal", "Cancel"));
+  await action("@ Mention member");
+  const input = () => app.find("ChatPanel", p => p.rows === 2);
+  assert.equal(input().value, "@Squad ");
+  await event("room://chat", {id:"message", host_instance_id:"old", from_peer_id:"b",
+    from_nickname:"Bot-01", text:"Hello", ts:"2026-12-08T00:00:00Z"});
+  const article = () => app.find("ChatPanel", p => p.onContextMenu);
+  await rightClick(member());
+  assert.ok(menuItem(app, "Mute member"));
+  await rightClick(article());
+  assert.equal(menuItem(app, "Mute member"), undefined);
+  await click(menuItem(app, "Copy text"));
+  assert.deepEqual(copied, ["Hello"]);
+  await rightClick(article());
+  await click(menuItem(app, "@ Mention sender"));
+  assert.equal(input().value, "@Squad @Bot-01 ");
+  await click(app.button("ChatPanel", "Send"));
+  assert.deepEqual(app.calls.find(c => c.cmd === "cmd_send_chat_message").args.mentions, ["c","b"]);
+  await action("View friend");
+  assert.equal(app.props(p => p.focusedFriendFp).focusedFriendFp, fp);
+  assert.deepEqual(app.connections, connections);
+  assert.deepEqual(app.tracks, tracks);
+  assert.ok(connections.length && connections.every(pc => pc.connectionState !== "closed"));
+  assert.ok(tracks.length && tracks.every(track => track.readyState === "live"));
+});
+
+test("sidebar channel menus copy identifiers and require confirmation to delete dormant channels", async t => {
+  const copied = mockClipboard(t);
+  const activeId = "ch_0000000000000001", dormantId = "ch_0000000000000002";
+  const recent = [{mode:"persistent", channel_id:activeId}, {mode:"persistent", channel_id:dormantId}];
+  const app = await mountScreens(t, ["Sidebar", "DormantChannelView"], cmd => {
+    if (cmd === "cmd_load_recent_rooms") return recent;
+    if (cmd === "cmd_remove_recent_room") return recent.slice(0, 1);
+    return [];
+  });
+  window.localStorage = { setItem() {} };
+  await event("room://state", {...app.room, channel_id:activeId, channel_name:"Active"});
+  const channel = name => app.find("Sidebar", p => p.onContextMenu &&
+    p.children[0]?.props.children[1]?.props.children === name);
+  await rightClick(channel("Active"));
+  assert.equal(menuItem(app, "Delete Channel").disabled, true);
+  await click(menuItem(app, "Copy channel ID"));
+  await rightClick(channel(dormantId));
+  await click(menuItem(app, "Copy channel name"));
+  assert.deepEqual(copied, [activeId, dormantId]);
+  await rightClick(channel(dormantId));
+  await click(menuItem(app, "Enter channel"));
+  assert.equal(app.props(p => p.activeView).activeView.channelId, dormantId);
+  await rightClick(channel(dormantId));
+  await click(menuItem(app, "Delete Channel"));
+  assert.ok(!app.calls.some(c => c.cmd === "cmd_remove_recent_room"));
+  await click(app.button("DormantChannelView", "Cancel"));
+  assert.equal(app.button("DormantChannelView", "Confirm Delete"), undefined);
+  await rightClick(channel(dormantId));
+  await click(menuItem(app, "Delete Channel"));
+  await click(app.button("DormantChannelView", "Confirm Delete"));
+  assert.equal(app.calls.find(c => c.cmd === "cmd_remove_recent_room").args.channelId, dormantId);
+});
 
 test("room chat sends Emoji, counts unread once, bounds history and preserves the voice connection", async t => {
   const app = await mountScreens(t, ["VoiceRoomView", "ChatPanel", "EmojiPicker"], () => []);
@@ -123,7 +287,8 @@ test("binary attachments, on-demand download and lightbox release room URLs and 
     text:"",ts:"2026-12-07T00:00:00Z", attachment:{kind,id,name:id,mime:kind === "image"?"image/gif":"application/octet-stream", size:6, sha256:"0".repeat(64)}});
   await message("file","notes.bin");
   assert.deepEqual(fetches,[]);
-  await act(async () => app.button("ChatAttachmentView","Download").onClick());
+  await rightClick(app.find("ChatPanel", p => p.onContextMenu));
+  await click(menuItem(app, "Download"));
   assert.deepEqual(downloads,["notes.bin"]);
   assert.deepEqual(fetches,["notes.bin"]);
   await message("image","emoji.gif");

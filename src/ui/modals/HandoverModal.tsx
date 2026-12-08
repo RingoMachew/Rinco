@@ -5,6 +5,7 @@ import type { HandoverRequest, MigrationInvite, PeerSummary } from "../../sessio
 
 interface Props {
   peers: PeerSummary[];
+  initialPeerId?: string;
   request: HandoverRequest | null;
   migration: MigrationInvite | null;
   status: string;
@@ -15,9 +16,9 @@ interface Props {
   onCancel: () => void;
 }
 
-export function HandoverModal({ peers, request, migration, status, busy, onRequest, onAccept, onJoin, onCancel }: Props) {
+export function HandoverModal({ peers, initialPeerId, request, migration, status, busy, onRequest, onAccept, onJoin, onCancel }: Props) {
   const { t } = useI18n();
-  const [preferred, setSelected] = useState(peers[0]?.peer_id ?? "");
+  const [preferred, setSelected] = useState(initialPeerId ?? peers[0]?.peer_id ?? "");
   const selected = peers.some(p => p.peer_id === preferred) ? preferred : peers[0]?.peer_id ?? "";
   const [stay, setStay] = useState(true);
   const [port, setPort] = useState("0");
@@ -35,7 +36,7 @@ export function HandoverModal({ peers, request, migration, status, busy, onReque
         if (busy || (needsConfirmation && !publicHost)) return;
         if (migration) onJoin(password);
         else if (request) onAccept(parseListenPort(port), password);
-        else onRequest(selected, stay);
+        else if (selected) onRequest(selected, stay);
         setPassword("");
       }}>
       <h2 id="transfer-title" className="text-lg font-semibold">{migration ? t("joinTheNewHost") : request ? t("becomeTheHost") : t("transferHost")}</h2>

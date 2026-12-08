@@ -9,15 +9,16 @@ import { SettingsModal } from "./SettingsModal";
 import { OutputDeviceLostModal } from "./OutputDeviceLostModal";
 
 export function AppModals({rememberCloseAction, session, settingsProps, outputProps, leaveHost, setLeaveHost,
-  transferOpen, setTransferOpen, transferMessage, selectedIp}: {
+  transfer, openTransfer, closeTransfer, transferMessage, selectedIp}: {
   rememberCloseAction: (choice: CloseChoice) => void;
   session: ReturnType<typeof useSession>;
   settingsProps: ComponentProps<typeof SettingsModal>;
   outputProps: ComponentProps<typeof OutputDeviceLostModal>;
   leaveHost: string | null;
   setLeaveHost: (value: string | null) => void;
-  transferOpen: boolean;
-  setTransferOpen: (value: boolean) => void;
+  transfer: { peerId?: string } | null;
+  openTransfer: () => void;
+  closeTransfer: () => void;
   transferMessage: string;
   selectedIp: string;
 }) {
@@ -42,25 +43,26 @@ export function AppModals({rememberCloseAction, session, settingsProps, outputPr
             <button autoFocus onClick={() => setLeaveHost(null)}>{t("cancel")}</button>
             <button className="text-danger-text" onClick={() => { setLeaveHost(null); void stopRoom(); }}>{t("leaveAnyway")}</button>
             <button className="rounded-lg bg-accent px-3 py-2 text-accent-on" onClick={() => {
-              setLeaveHost(null); dismissHandover(); setTransferOpen(true);
+              setLeaveHost(null); openTransfer();
             }}>{t("transferHost")}</button>
           </div>
         </dialog>
       </div>
     )}
-    {(transferOpen || handoverState.incomingRequest || handoverState.migration) && (
+    {(transfer || handoverState.incomingRequest || handoverState.migration) && (
       <HandoverModal
-        key={handoverState.incomingRequest?.handover_id ?? handoverState.migration?.handover_id ?? "request"}
+        key={handoverState.incomingRequest?.handover_id ?? handoverState.migration?.handover_id ?? transfer?.peerId ?? "request"}
+        initialPeerId={transfer?.peerId}
         peers={roomState.peers.filter(p => p.role !== "host" && p.capabilities.includes("host_handover_v1"))}
         request={handoverState.incomingRequest} migration={handoverState.migration}
         status={transferMessage} busy={handoverState.working}
-        onRequest={(target, stay) => { setTransferOpen(false); void requestHandover(target, stay); }}
+        onRequest={(target, stay) => { closeTransfer(); void requestHandover(target, stay); }}
         onAccept={(port, password) => void acceptHandover({ port, password, bindIp: selectedIp,
           certMode: settings.cert_mode, nickname: roomState.peers.find(p => p.peer_id === roomState.local_peer_id)?.nickname?.trim() || settings.nickname,
           strictSubnetOnly: settings.strict_subnet_only })}
         onJoin={password => void completeHandoverJoin(password)}
         onCancel={() => {
-          setTransferOpen(false);
+          closeTransfer();
           if (handoverState.incomingRequest) void rejectHandover();
           else dismissHandover();
         }}

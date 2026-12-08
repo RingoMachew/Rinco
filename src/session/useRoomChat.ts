@@ -39,11 +39,14 @@ export function useRoomChat(room: RoomStateSnapshot, visible: boolean) {
   function toggle() {
     setState(prev => ({ ...prev, chatOpen: !prev.chatOpen, unreadCount: 0, unreadMentions: 0 }));
   }
+  function open() {
+    setState(prev => prev.chatOpen ? prev : { ...prev, chatOpen: true, unreadCount: 0, unreadMentions: 0 });
+  }
   function send(text: string, mentions: string[] = [], mentionAll = false) {
     if (!host || room.signaling_reconnecting) return Promise.reject("chat_unavailable");
     return invoke<void>("cmd_send_chat_message", { text, ...(mentions.length > 0 && { mentions }), ...(mentionAll && { mentionAll }) });
   }
-  return { ...state, toggle, send, transfers, filesEnabled, self: room.local_peer_id };
+  return { ...state, open, toggle, send, transfers, filesEnabled, self: room.local_peer_id };
 }
 
 export type RoomChat = ReturnType<typeof useRoomChat>;

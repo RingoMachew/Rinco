@@ -20,6 +20,7 @@ import { useLocalChannels } from "./useLocalChannels";
 import { useAppAudio } from "./useAppAudio";
 import { AppBanners } from "./layout/AppBanners";
 import { AppModals } from "./modals/AppModals";
+import { ContextMenuProvider } from "./ContextMenu";
 export function RincoApp() {
   const session = useSession();
   const { adapters, roomState, recentRooms, removeRecentRoom, reports, sendMemberReport,
@@ -73,7 +74,8 @@ export function RincoApp() {
     kind: "quick-call",
   });
   const [leaveHost, setLeaveHost] = useState<string | null>(null);
-  const [transferOpen, setTransferOpen] = useState(false);
+  const [transfer, setTransfer] = useState<{ peerId?: string } | null>(null);
+  const [confirmChannel, setConfirmChannel] = useState<string | null>(null);
   const autoJoinStarted = useRef(false);
   useEffect(() => {
     if (!loaded || !stress?.autoJoinInvite || autoJoinStarted.current) return;
@@ -86,7 +88,7 @@ export function RincoApp() {
     }).catch(() => { deafenNextJoin.current = false; }); // useSession surfaces the join error.
   }, [loaded, stress, joinRoom, stressPassword, deafenNextJoin]);
   useEffect(() => {
-    setTransferOpen(false);
+    setTransfer(null);
     setLeaveHost(null);
   }, [roomState.host_instance_id]);
   useEffect(() => {
@@ -149,17 +151,29 @@ export function RincoApp() {
     roomState.active &&
     roomState.mode === "ephemeral";
 
+  useEffect(() => {
+    setConfirmChannel(current =>
+      activeView.kind === "channel" && current === activeView.channelId && !isViewingActiveChannel ? current : null);
+  }, [activeView, isViewingActiveChannel]);
+  const openTransfer = (peerId?: string) => { dismissHandover(); setTransfer({ peerId }); };
   const chat = useRoomChat(roomState, isViewingActiveChannel || isViewingActiveQuickRoom);
 
   return (
     <I18nProvider language={language}>
+    <ContextMenuProvider scope={JSON.stringify([activeView, roomState.host_instance_id, roomState.active,
+      roomState.channel_id, roomState.signaling_reconnecting, handoverState.pendingTarget,
+      roomState.peers.map(peer => peer.peer_id)])}>
     <div onDragOver={e => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }}
       onDrop={e => { if (e.dataTransfer.files.length) e.preventDefault(); }}
       className="h-screen w-screen overflow-hidden flex bg-base text-fg">
       <Sidebar
         friendRequestCount={friends.incomingRequests.length}
         activeView={activeView}
-        onSelectView={view => { setOpenReports(false); setActiveView(view); }}
+        onSelectView={view => { setConfirmChannel(null); setOpenReports(false); setActiveView(view); }}
+        onConfirmChannelDelete={channelId => {
+          setActiveView({ kind: "channel", channelId });
+          setConfirmChannel(channelId);
+        }}
         adapters={adapters}
         selectedIp={selectedIp}
         onRefreshAdapters={refreshAdapters}
@@ -224,7 +238,9 @@ export function RincoApp() {
               reportUnavailable={reportUnavailable} onSendReport={sendMemberReport}
               onDismissReport={() => setDismissedReport(reports[0]?.id ?? "")}
               onViewReports={() => { setOpenReports(true); setActiveView({ kind: "diagnostics" }); }}
-              onTransferHost={() => { dismissHandover(); setTransferOpen(true); }}
+              onTransferHost={openTransfer}
+              onOpenAudioSettings={() => openSettings("audio")}
+              onViewFriend={focusedFriendFp => setActiveView({ kind: "friends", focusedFriendFp, focusSequence: 1 })}
               transferPending={!!handoverState.pendingTarget}
               channelDisplayName={roomState.channel_name || selectedChannel?.name}
               roomState={roomState}
@@ -278,6 +294,8 @@ export function RincoApp() {
             <DormantChannelView channelPicture={pictures.images.get(selectedChannel.channelId)}
               onPicture={data => pictures.change(selectedChannel.channelId, data)}
               key={selectedChannel.channelId}
+              confirmDelete={confirmChannel === selectedChannel.channelId}
+              setConfirmDelete={confirm => setConfirmChannel(confirm ? selectedChannel.channelId : null)}
               onDelete={deleteChannel}
               onJoin={(code, pwd) => handleJoinInvite(code, pwd, false)}
               initialPassword={draftPasswords.current.get(selectedChannel.channelId)}
@@ -309,7 +327,8 @@ export function RincoApp() {
         </div>
       </main>
 
-      <AppModals {...{rememberCloseAction, session, leaveHost, setLeaveHost, transferOpen, setTransferOpen, transferMessage, selectedIp}}
+      <AppModals {...{rememberCloseAction, session, leaveHost, setLeaveHost, transfer, openTransfer, transferMessage, selectedIp}}
+        closeTransfer={() => setTransfer(null)}
         settingsProps={{
           initialTab, avatar: localAvatar, avatarLoadFailed,
           onAvatarChange: img => { avatarEdited.current = true; setLocalAvatar(img); setAvatarLoadFailed(false); },
@@ -327,6 +346,7 @@ export function RincoApp() {
         }}}
       />
     </div>
+    </ContextMenuProvider>
     </I18nProvider>
   );
 }

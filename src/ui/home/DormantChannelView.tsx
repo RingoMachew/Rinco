@@ -14,6 +14,8 @@ interface DormantChannelViewProps {
   onJoin: (code: string, password: string) => Promise<void>;
   channel: LocalChannelItem;
   busy: boolean;
+  confirmDelete: boolean;
+  setConfirmDelete: (confirm: boolean) => void;
   onDelete: (channelId: string) => Promise<void>;
   onStartAsHost: (channel: LocalChannelItem, password: string) => Promise<void>;
   onReconnectLastHost: (channel: LocalChannelItem, password: string) => Promise<void>;
@@ -21,14 +23,13 @@ interface DormantChannelViewProps {
 
 export function DormantChannelView({
   channel, channelPicture, onPicture,
-  busy,
+  busy, confirmDelete, setConfirmDelete,
   onDelete, onJoin, initialPassword = "",
   onStartAsHost,
   onReconnectLastHost,
 }: DormantChannelViewProps) {
   const { language, t } = useI18n();
   const [password, setPassword] = useState(initialPassword);
-  const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [startWithoutPassword, setStartWithoutPassword] = useState(false);
   const needsPasswordChoice = channel.passwordProtected !== false && !password.trim();

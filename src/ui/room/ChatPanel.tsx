@@ -1,11 +1,12 @@
 import { AvatarImage } from "../AvatarImage";
+import { useContextMenu } from "../ContextMenu";
 import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../../i18n";
 import type { FriendRecord, PeerSummary } from "../../session/types";
 import type { RoomChat } from "../../session/useRoomChat";
-import { draftMentions, editMentions, mentioned, mentionChoices, mentionTrigger, type MentionToken } from "../../session/chatMentions";
+import { draftMentions, editMentions, mentioned, mentionChoices, mentionLabel, mentionTrigger, type MentionToken } from "../../session/chatMentions";
 import { preflight, type AttachmentKind } from "../../session/chatAttachments";
-import { ChatAttachmentView } from "./ChatAttachmentView";
+import { ChatAttachmentView, type AttachmentActions } from "./ChatAttachmentView";
 import { EmojiPicker } from "./EmojiPicker";
 
 const errors = {
@@ -15,12 +16,16 @@ const errors = {
   chat_pending: "chatPending", chat_unconfirmed: "chatUnconfirmed",
 } as const;
 
-export function ChatPanel({ chat, friends, reconnecting, peers, avatars }: {
+export function ChatPanel({ chat, friends, reconnecting, peers, avatars, mentionPeerId, onMentionHandled }: {
   peers: PeerSummary[];
   avatars: Map<string, string>;
   chat: RoomChat; friends: Map<string, FriendRecord>; reconnecting: boolean;
+  mentionPeerId?: string;
+  onMentionHandled: () => void;
 }) {
   const { language, t } = useI18n();
+  const openMenu = useContextMenu();
+  const attachments = useRef(new Map<string, AttachmentActions>());
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<keyof typeof errors | null>(null);
   const [sending, setSending] = useState(false);
@@ -62,16 +67,30 @@ export function ChatPanel({ chat, friends, reconnecting, peers, avatars }: {
   }
   function choose(index: number) {
     if (!trigger || !choices[index]) return;
-    const choice = choices[index];
+    insertMention(choices[index], trigger.start, caret);
+  }
+  function insertMention(choice: Pick<MentionToken, "id" | "label">, start: number, end: number, prefix = "") {
     const value = "@" + choice.label + " ";
-    const next = draft.slice(0, trigger.start) + value + draft.slice(caret);
-    if (Array.from(next).length > 500) return;
-    setTokens([...editMentions(draft, next, tokens), {id: choice.id, label: choice.label, start: trigger.start}]);
-    setDraft(next); setCompleting(false);
-    const pos = trigger.start + value.length;
+    const next = draft.slice(0, start) + prefix + value + draft.slice(end);
     input.current?.focus();
+    if (Array.from(next).length > 500) { setError("chat_too_long"); return; }
+    setError(null);
+    setTokens([...editMentions(draft, next, tokens), { ...choice, start: start + prefix.length }]);
+    setDraft(next); setCompleting(false);
+    const pos = start + prefix.length + value.length;
+    setCaret(pos);
     if (input.current) requestAnimationFrame(() => input.current?.setSelectionRange(pos, pos));
   }
+  function mentionPeer(peer: PeerSummary) {
+    const prefix = draft.length && !/\s$/u.test(draft) ? " " : "";
+    insertMention({ id: peer.peer_id, label: mentionLabel(peer, friends) }, draft.length, draft.length, prefix);
+  }
+  useEffect(() => {
+    if (!mentionPeerId || sending) return;
+    const peer = peers.find(p => p.peer_id === mentionPeerId && p.peer_id !== chat.self);
+    if (peer) mentionPeer(peer);
+    onMentionHandled();
+  });
   function insert(emoji: string) {
     const start = input.current?.selectionStart ?? draft.length;
     const end = input.current?.selectionEnd ?? start;
@@ -95,7 +114,14 @@ export function ChatPanel({ chat, friends, reconnecting, peers, avatars }: {
         const peer = peers.find(p => p.peer_id === m.from_peer_id);
         const image = avatars.get(peer?.avatar_hash ?? "");
         const highlight = mentioned(m, chat.self);
-        return <article key={m.id} className={highlight ? "rounded-lg border border-accent bg-accent/10 p-2" : undefined}>
+        return <article key={m.id} tabIndex={-1}
+          onContextMenu={event => openMenu(event, [
+            { label: t("contextCopyText"), disabled: !m.text, action: () => navigator.clipboard.writeText(m.text) },
+            { label: t("contextMentionSender"), disabled: !peer || peer.peer_id === chat.self || sending,
+              action: () => { if (peer) mentionPeer(peer); } },
+            { label: t("chatDownload"), disabled: !m.attachment, action: () => attachments.current.get(m.id)?.download() },
+          ])}
+          className={highlight ? "rounded-lg border border-accent bg-accent/10 p-2" : undefined}>
         <header className="flex items-baseline justify-between gap-2 text-xs text-fg-muted">
           <span className="flex min-w-0 items-center gap-2">
             <span className="grid size-6 shrink-0 place-items-center rounded-full bg-elevated uppercase">
@@ -107,7 +133,8 @@ export function ChatPanel({ chat, friends, reconnecting, peers, avatars }: {
           <time dateTime={m.ts}>{new Date(m.ts).toLocaleTimeString(language, {hour:"2-digit",minute:"2-digit"})}</time>
         </header>
         <p className="whitespace-pre-wrap break-words text-sm">{m.text}</p>
-        {m.attachment && <ChatAttachmentView key={m.attachment.id} meta={m.attachment} transfers={chat.transfers} />}
+        {m.attachment && <ChatAttachmentView key={m.attachment.id} meta={m.attachment} transfers={chat.transfers}
+          ref={actions => { if (actions) attachments.current.set(m.id, actions); else attachments.current.delete(m.id); }} />}
       </article>;
       })}
     </div>

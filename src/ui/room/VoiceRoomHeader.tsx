@@ -157,7 +157,7 @@ export function VoiceRoomHeader({
         {roomState.role === "host" && (
           <button
             type="button"
-            onClick={onTransferHost}
+            onClick={() => onTransferHost()}
             disabled={roomState.peers.length < 2 || transferPending}
             className="px-2.5 py-1.5 rounded-lg text-[12px] font-medium text-fg-secondary hover:text-fg hover:bg-elevated transition-colors"
             title={roomState.peers.length < 2 ? t("anotherMemberMustBeOnline") : t("transferThisRoomToAnotherMember")}

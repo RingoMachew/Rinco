@@ -1,9 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { useI18n } from "../../i18n";
 import type { ChatAttachmentMeta } from "../../session/types";
 import type { ChatTransfers } from "../../session/chatAttachments";
 
-export function ChatAttachmentView({ meta, transfers }: {meta: ChatAttachmentMeta; transfers: ChatTransfers}) {
+export type AttachmentActions = { download: () => Promise<void> };
+
+export function ChatAttachmentView({ meta, transfers, ref: actions }: {
+  meta: ChatAttachmentMeta; transfers: ChatTransfers; ref?: Ref<AttachmentActions>;
+}) {
   const { t } = useI18n();
   const ref = useRef<HTMLDivElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -57,6 +61,7 @@ export function ChatAttachmentView({ meta, transfers }: {meta: ChatAttachmentMet
     } catch (err) { if (!job.signal.aborted) setError(String(err)); }
     finally { downloadJob.current = null; if (!job.signal.aborted) setLoading(false); }
   }
+  useImperativeHandle(actions, () => ({ download }));
   const save = <button type="button" disabled={loading} onClick={download} className="text-accent">{t("chatDownload")}</button>;
   return <div ref={ref} className="mt-1 rounded-lg border border-border-subtle bg-elevated p-2 text-xs">
     {url && <button type="button" aria-label={t("chatPreview")} onClick={() => setExpanded(true)}>

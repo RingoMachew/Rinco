@@ -1,5 +1,6 @@
 import { channelDot, dotColor } from "./channelDot";
 import { AvatarImage } from "../AvatarImage";
+import { useContextMenu } from "../ContextMenu";
 import { useI18n } from "../../i18n";
 import { useEffect, useState } from "react";
 import type { LocalChannelItem, NetworkAdapterInfo, FriendRecord, RoomStateSnapshot } from "../../session/types";
@@ -25,6 +26,7 @@ interface SidebarProps {
   friendRequestCount: number;
   activeView: ActiveNavView;
   onSelectView: (view: ActiveNavView) => void;
+  onConfirmChannelDelete: (id: string) => void;
   adapters: NetworkAdapterInfo[];
   selectedIp: string;
   onRefreshAdapters: () => void;
@@ -52,6 +54,7 @@ export function Sidebar({
   friendRequestCount,
   activeView,
   onSelectView,
+  onConfirmChannelDelete,
   adapters,
   selectedIp,
   onRefreshAdapters,
@@ -66,6 +69,7 @@ export function Sidebar({
   onOpenSettings,
 }: SidebarProps) {
   const { t } = useI18n();
+  const openMenu = useContextMenu();
   const [query, setQuery] = useState("");
   const [channelsOpen, setChannelsOpen] = useState(true);
   const [friendsOpen, setFriendsOpen] = useState(false);
@@ -230,13 +234,20 @@ export function Sidebar({
                 const dot = channelDot(isHostingOrJoined || disconnected, rttMs, !!roomState.signaling_reconnecting, restartStatus, disconnected);
                 const title = t(dot) + (isHostingOrJoined && rttMs != null ? ` · ${Math.round(rttMs)} ms` : "");
                 const image = channelImages.get(ch.channelId);
+                const enter = () => onSelectView({ kind: "channel", channelId: ch.channelId });
                 return (
                   <button
                     key={ch.channelId}
                     type="button"
-                    onClick={() =>
-                      onSelectView({ kind: "channel", channelId: ch.channelId })
-                    }
+                    onClick={enter}
+                    onContextMenu={event => openMenu(event, [
+                      { label: t("contextEnterChannel"), action: enter },
+                      { label: t("contextCopyChannelId"), action: () => navigator.clipboard.writeText(ch.channelId) },
+                      { label: t("copyChannelName"), action: () => navigator.clipboard.writeText(ch.name) },
+                      { separator: true },
+                      { label: t("deleteChannel"), danger: true, disabled: isHostingOrJoined,
+                        action: () => onConfirmChannelDelete(ch.channelId) },
+                    ])}
                     className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-left transition-colors ${
                       isSelected
                         ? "bg-highest text-fg"
