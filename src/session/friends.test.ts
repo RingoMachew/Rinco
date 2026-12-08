@@ -113,6 +113,7 @@ test("live friend consent, preferred gain and host bypass controls preserve the 
   assert.ok(!app.calls.some(c => c.cmd === "cmd_update_friend"));
   await act(async () => t.mock.timers.tick(1));
   assert.deepEqual(app.calls.filter(c => c.cmd === "cmd_update_friend").map(c => c.args.preferredVolume), [1.5]);
+  await click(app.button("VoiceRoomHeader", "Room Settings"));
   await change(app.find("FriendBypassToggle", p => p.type === "checkbox"), true);
   assert.deepEqual(app.calls.find(c => c.cmd === "cmd_set_friends_bypass").args, {enabled: true});
   assert.equal(app.calls.filter(c => c.cmd === "cmd_save_settings").at(-1).args.settings.allow_friends_password_bypass, true);

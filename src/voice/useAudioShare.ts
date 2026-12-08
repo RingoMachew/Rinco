@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { AudioShareSource, RoomStateSnapshot } from "../session/types";
@@ -12,6 +12,17 @@ export function useAudioShare(engine: VoiceEngine, room: RoomStateSnapshot, onRe
   const draft = useRef<{track: MediaStreamTrack; source: AudioShareSource} | null>(null);
   const attached = useRef<MediaStreamTrack | null>(null);
   const [shareError, setShareError] = useState("");
+  const [shareListening, setListening] = useState(false);
+  useLayoutEffect(() => {
+    setListening(false);
+    return () => engine.setShareListening(false);
+  }, [engine, room.active, room.channel_id, room.host_instance_id]);
+  const setShareListening = useCallback((enabled: boolean) => {
+    const listening = enabled && current.current.active;
+    engine.setShareListening(listening);
+    setListening(listening);
+  }, [engine]);
+  const sampleShareAmplitude = useCallback(() => engine.sampleShareAmplitude(), [engine]);
   const [revision, update] = useState(0);
   const release = useCallback(() => {
     const track = draft.current?.track;
@@ -98,7 +109,7 @@ export function useAudioShare(engine: VoiceEngine, room: RoomStateSnapshot, onRe
       throw err;
     }
   }, [release, engine, stopAudioShare]);
-  return { startAudioShare, stopAudioShare, shareError,
+  return { startAudioShare, stopAudioShare, shareError, shareListening, setShareListening, sampleShareAmplitude,
     setPeerShareVolume: (id: string, volume: number) => engine.setPeerShareVolume(id, volume),
     setPeerShareMuted: (id: string, muted: boolean) => engine.setPeerShareMuted(id, muted) };
 }

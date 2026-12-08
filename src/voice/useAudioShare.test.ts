@@ -6,8 +6,16 @@ import { useAudioShare } from "./useAudioShare.ts";
 
 test("only a room grant attaches the source and revocation, migration and leave release it", async t => {
   let room = {active:true, peers:[], host_instance_id:"host",local_peer_id:"me"};
-  let attached = null, hook;
-  const engine = {canShareTrack: () => true, setShareMembers(){}, async setSharedAudioTrack(next) { if (attached !== next) attached?.stop(); attached = next; }};
+  let attached = null, hook, listening = false;
+  const engine = {
+    canShareTrack: () => true,
+    setShareMembers() {},
+    setShareListening(enabled) { listening = enabled; },
+    async setSharedAudioTrack(next) {
+      if (attached !== next) attached?.stop();
+      attached = next;
+    },
+  };
   const render = mount(t, () => { hook = useAudioShare(engine,room); });
   const track = () => ({kind:"audio",readyState:"live",stop(){this.readyState="ended";}});
   await render();
@@ -35,9 +43,13 @@ test("only a room grant attaches the source and revocation, migration and leave 
     room = {...room,audio_share:{active_sharers:[{peer_id:room.local_peer_id,source:"file"}]}};
     await render();
     assert.equal(attached,next);
+    await act(async () => hook.setShareListening(true));
+    assert.ok(listening);
     room = {...room,...boundary};
     await render();
     assert.equal(next.readyState,"ended");
     assert.equal(attached,null);
+    assert.equal(listening,false);
+    assert.equal(hook.shareListening,false);
   }
 });

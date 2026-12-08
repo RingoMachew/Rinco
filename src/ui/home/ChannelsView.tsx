@@ -50,9 +50,15 @@ export function ChannelsView(props: Props) {
           if (cleaned) void run(() => props.onCreate(cleaned, password, start, parseListenPort(port), max, show, picture));
         }}>
           <h2 className="text-base font-semibold text-fg">{t("createChannel")}</h2>
-          <label className="block">{t("channelName")}<input required className={field} value={name}
-            placeholder={t("channelNameExample")} onChange={e => setName(limitChannelName(e.target.value))} /></label>
-          <EmojiPicker disabled={busy} onPick={emoji => setName(prev => limitChannelName(prev + emoji))}/>
+          <div className="flex items-end gap-2">
+            <label className="min-w-0 flex-1">{t("channelName")}
+              <input required className={field + " h-10"} value={name}
+                placeholder={t("channelNameExample")} onChange={e => setName(limitChannelName(e.target.value))} />
+            </label>
+            <EmojiPicker align="bottom-right" disabled={busy}
+              buttonClassName="grid h-10 w-10 place-items-center rounded-lg border border-border-subtle bg-elevated text-base hover:bg-highest disabled:opacity-50"
+              onPick={emoji => setName(prev => limitChannelName(prev + emoji))} />
+          </div>
           <AvatarSettings channel src={picture ? `data:image/${picture.startsWith("/9j/") ? "jpeg" : "webp"};base64,${picture}` : undefined}
             onSave={async data => setPicture(data)}/>
           <div className="flex items-end gap-2"><label className="flex-1 min-w-0">{t("listenAdapter")}

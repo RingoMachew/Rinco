@@ -38,6 +38,7 @@ export function RincoApp() {
     peerVolumes,
     shortcutToggleCount,
     player, appCapture, stopAudioShare, shareMix, shareError, setPeerShareVolume, setPeerShareMuted,
+    shareListening, setShareListening, sampleShareAmplitude,
     inputDevices,
     outputDevices,
     inputDeviceLost,
@@ -230,7 +231,8 @@ export function RincoApp() {
             />
           ) : isViewingActiveQuickRoom || isViewingActiveChannel ? (
             <VoiceRoomView channelPicture={pictures.images.get(roomState.channel_id)}
-              shareControls={{player, appCapture, stopAudioShare, shareMix, shareError, setPeerShareVolume, setPeerShareMuted, setAudioSharePolicy, stopPeerAudioShare}}
+              shareControls={{player, appCapture, stopAudioShare, shareMix, shareError, setPeerShareVolume,
+                setPeerShareMuted, setAudioSharePolicy, stopPeerAudioShare, shareListening, setShareListening}}
               onBlockShare={(id, blocked) => void setPeerAudioShareBlocked(id, blocked).catch(err => setError(String(err)))}
               onPicture={data => pictures.change(roomState.channel_id, data)}
               onShowCount={show => void invoke("cmd_set_show_member_count", {show}).catch(err => setError(String(err)))}
@@ -251,6 +253,8 @@ export function RincoApp() {
               networkStatus={networkStatus}
               muted={muted}
               deafened={deafened}
+              inputDeviceLost={inputDeviceLost}
+              outputDeviceLost={outputDeviceLost}
               muteShortcut={settings.mute_shortcut}
               peerVolumes={peerVolumes}
               inputDevices={inputDevices}
@@ -267,6 +271,7 @@ export function RincoApp() {
               sampleInputAmplitude={sampleInputAmplitude}
               sampleMemberAmplitude={sampleMemberAmplitude}
               sampleOutputAmplitude={sampleOutputAmplitude}
+              sampleShareAmplitude={sampleShareAmplitude}
               onToggleMute={() => toggleMute(false)}
               onToggleDeafen={toggleDeafen}
               onSetPeerVolume={friends.changeRoomVolume}

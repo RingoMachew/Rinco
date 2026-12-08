@@ -8,7 +8,8 @@ import type { useFriends } from "../../session/useFriends";
 import type { useVoice } from "../../voice/useVoice";
 
 export type ShareControls = Pick<ReturnType<typeof useVoice>,
-  "player" | "appCapture" | "stopAudioShare" | "shareMix" | "shareError" | "setPeerShareVolume" | "setPeerShareMuted"> &
+  "player" | "appCapture" | "stopAudioShare" | "shareMix" | "shareError" | "setPeerShareVolume" | "setPeerShareMuted" |
+  "shareListening" | "setShareListening"> &
   Pick<ReturnType<typeof useSession>, "setAudioSharePolicy" | "stopPeerAudioShare">;
 
 function time(seconds: number) {
@@ -25,7 +26,7 @@ export function AudioSharePanel({room, friends, controls}: {
     setError("");
     void action.catch(err => setError(String(err)));
   }
-  const {player, appCapture} = controls;
+  const {player, appCapture, shareListening, setShareListening} = controls;
   const [switching, setSwitching] = useState(false);
   const policy = room.audio_share;
   const host = room.role === "host";
@@ -49,10 +50,16 @@ export function AudioSharePanel({room, friends, controls}: {
   }
   const button = "rounded border border-border-subtle bg-elevated px-2 py-1 hover:bg-highest disabled:opacity-40";
   return <section id="audio-share-panel" aria-label={t("shareAudio")}
-    className="max-h-[35vh] shrink-0 overflow-y-auto border-b border-border-subtle bg-surface px-5 py-3 text-xs text-fg">
-    <div className="grid gap-4 md:grid-cols-2">
-      <div className="space-y-2">
-        <h2 className="font-semibold">{t("activeShares")}</h2>
+    className="@container max-h-[35vh] shrink-0 overflow-y-auto border-t border-border-subtle bg-surface px-4 py-2 text-xs text-fg">
+    <div className="flex items-start gap-3">
+      <div className="min-w-0 flex-1 space-y-1.5">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <h2 className="font-semibold">{t("activeShares")}</h2>
+          <button type="button" className={button + " font-semibold aria-pressed:border-accent aria-pressed:bg-accent aria-pressed:text-accent-on"}
+            aria-pressed={shareListening} onClick={() => setShareListening(!shareListening)}>
+            {t(shareListening ? "leaveShareAudio" : "joinShareAudio")}
+          </button>
+        </div>
         {!active.length && <p className="text-fg-muted">{t("noShares")}</p>}
         {active.map(s => {
           const peer = room.peers.find(p => p.peer_id === s.peer_id);
@@ -61,10 +68,10 @@ export function AudioSharePanel({room, friends, controls}: {
           const volume = mix?.volume ?? 1;
           const self = s.peer_id === room.local_peer_id;
           return <div key={s.peer_id} className="space-y-1 border-b border-border-subtle pb-2">
-            <p className="break-words"><strong>{name}</strong> · {t(s.source === "file" ? "fileSource" : "appSource")} · {s.title}</p>
-            <div className="flex flex-wrap items-center gap-2">
+            <p className="truncate" title={`${name} · ${s.title}`}><strong>{name}</strong> · {t(s.source === "file" ? "fileSource" : "appSource")} · {s.title}</p>
+            <div className="flex flex-wrap items-center gap-1.5">
               {self ? <><span>{t("youShare")}</span><button className={button} onClick={() => manage(controls.stopAudioShare())}>{t("stopShare")}</button></> : <>
-                <input type="range" min="0" max="2" step=".05" aria-label={t("shareVolumeFor", {name})}
+                <input type="range" min="0" max="2" step=".05" className="w-20 max-w-full accent-accent" aria-label={t("shareVolumeFor", {name})}
                   value={volume} onChange={e => controls.setPeerShareVolume(s.peer_id, Number(e.target.value))}/>
                 <span>{Math.round(volume * 100)}%</span>
                 <button className={button} aria-pressed={!!mix?.muted}
@@ -74,7 +81,9 @@ export function AudioSharePanel({room, friends, controls}: {
             </div>
           </div>;
         })}
-        {host && <fieldset className="flex flex-wrap items-center gap-2">
+      </div>
+      {host && <div className="w-[42%] min-w-0 border-l border-border-subtle pl-3 @xl:w-auto">
+        <fieldset className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <legend className="mb-1 font-semibold">{t("sharePolicy")}</legend>
           <select className={button} aria-label={t("sharePolicy")} value={policy?.allow_all === false ? "host" : "all"}
             onChange={e => manage(controls.setAudioSharePolicy(e.target.value === "all", policy?.max_concurrent ?? 1))}>
@@ -84,32 +93,37 @@ export function AudioSharePanel({room, friends, controls}: {
             onChange={e => manage(controls.setAudioSharePolicy(policy?.allow_all !== false, Number(e.target.value)))}>
             {Array.from({length:room.max_members}, (_, i) => <option key={i} value={i+1}>{i+1}</option>)}
           </select></label>
-        </fieldset>}
-      </div>
-      <div className="min-w-0 space-y-2">
-        <div className="flex gap-1" role="group" aria-label={t("shareAudio")}>
+        </fieldset>
+      </div>}
+    </div>
+    <div className="mt-2 border-t border-border-subtle pt-2">
+      <div className="flex items-start gap-2">
+        <div className="flex shrink-0 flex-col gap-1 @lg:flex-row" role="group" aria-label={t("shareAudio")}>
           {(["file","app"] as const).map(value => <button key={value} aria-pressed={source === value}
             disabled={switching} className={button + " aria-pressed:border-accent aria-pressed:text-accent"}
             onClick={() => void selectSource(value)}>{t(value === "file" ? "localMusic" : "appGameAudio")}</button>)}
         </div>
-        {source === "app" ? <AppCaptureControls capture={appCapture} sharing={self?.source === "app"}
-          disabled={switching || !!room.signaling_reconnecting} stop={() => manage(controls.stopAudioShare())}/> : <>
-        <div className="flex flex-wrap items-center gap-2">
-          <input hidden type="file" multiple accept="audio/*,video/mp4,.mp4,.m4a" ref={picker} onChange={e => {
-            player.add(Array.from(e.target.files ?? [])); e.target.value = "";
-          }}/>
-          <button className={button} onClick={() => picker.current?.click()}>{t("addAudio")}</button>
-          {player.current && <button className={button} onClick={() => player.clear()}>{t("clearPlaylist")}</button>}
-          <button className={button} disabled={switching || (!local && (!player.current || room.signaling_reconnecting))}
-            onClick={() => local ? player.stop() : player.start()}>{t(local ? "stopShare" : "startMusic")}</button>
+        <div className="min-w-0 flex-1 border-l border-border-subtle pl-3">
+          {source === "app" ? <AppCaptureControls capture={appCapture} sharing={self?.source === "app"}
+            disabled={switching || !!room.signaling_reconnecting} stop={() => manage(controls.stopAudioShare())}/> :
+          <div className="flex flex-wrap items-center gap-1.5">
+            <input hidden type="file" multiple accept="audio/*,video/mp4,.mp4,.m4a" ref={picker} onChange={e => {
+              player.add(Array.from(e.target.files ?? [])); e.target.value = "";
+            }}/>
+            <button className={button} onClick={() => picker.current?.click()}>{t("addAudio")}</button>
+            {player.current && <button className={button} onClick={() => player.clear()}>{t("clearPlaylist")}</button>}
+            <button className={button} disabled={switching || (!local && (!player.current || room.signaling_reconnecting))}
+              onClick={() => local ? player.stop() : player.start()}>{t(local ? "stopShare" : "startMusic")}</button>
+          </div>}
         </div>
-        {player.current && <>
+      </div>
+      {source === "file" && player.current && <div className="mt-2 space-y-1">
           <p className="truncate font-medium">{player.current.title}</p>
           <div className="flex flex-wrap items-center gap-2">
             <button className={button} disabled={player.index === 0} onClick={() => player.select(player.index - 1)}>{t("prevSong")}</button>
             <button className={button} onClick={() => player.playing ? player.pause() : void player.play()}>{t(player.playing ? "pauseSong" : "playSong")}</button>
             <button className={button} disabled={player.index + 1 >= player.queue.length} onClick={() => player.select(player.index + 1)}>{t("nextSong")}</button>
-            <input type="range" aria-label={t("songPosition")} min="0" max={player.duration} step=".1" value={player.position}
+            <input type="range" className="w-24 accent-accent" aria-label={t("songPosition")} min="0" max={player.duration} step=".1" value={player.position}
               onChange={e => player.seek(Number(e.target.value))}/>
             <span className="tabular-nums">{time(player.position)} / {time(player.duration)}</span>
           </div>
@@ -121,9 +135,7 @@ export function AudioSharePanel({room, friends, controls}: {
             <button className="truncate text-left" aria-current={i === player.index} onClick={() => player.select(i,true)}>{item.title}</button>
             <button aria-label={t("removeSong",{name:item.title})} onClick={() => player.remove(i)}>×</button>
           </li>)}</ol>
-        </>}
-        </>}
-      </div>
+        </div>}
     </div>
     {(message || player.error) && <p className="mt-2 text-warn-text" role="alert">{message ? toFriendlyError(message, language).title : t(player.error!)}</p>}
   </section>;

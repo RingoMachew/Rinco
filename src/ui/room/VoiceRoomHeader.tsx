@@ -3,32 +3,26 @@ import { formatChannelInviteBundle } from "../../session/channelInvite";
 import { useI18n } from "../../i18n";
 import { useEffect, useState } from "react";
 import { evaluateMediaPath } from "../../voice/mediaPath";
-import { IconCheck, IconCopy, IconHash, IconLock, IconLogOut, IconMessage } from "../Icons";
+import { IconCheck, IconCopy, IconHash, IconLock, IconLogOut } from "../Icons";
+import { RoomManageMenu } from "./RoomManageMenu";
 
 import type { VoiceRoomViewProps } from "./VoiceRoomView";
 
 const CAPACITY_OPTIONS = [2, 3, 4, 5, 6, 7, 8, 9, 10];
 
-type HeaderProps = Pick<VoiceRoomViewProps,
-  "roomState" | "chat" | "channelDisplayName" | "onSetMaxMembers" | "onLeaveRoom" |
-  "onTransferHost" | "transferPending"
-> & {
+type HeaderProps = Pick<VoiceRoomViewProps, "channelDisplayName" | "onSetMaxMembers" | "onLeaveRoom">
+  & React.ComponentProps<typeof RoomManageMenu> & {
   mediaPath: ReturnType<typeof evaluateMediaPath>;
   primaryRtt: number | null;
-  showShare: boolean;
-  supportsChat: boolean;
-  onToggleShare: () => void;
   onTogglePath: () => void;
   onReport: () => void;
 };
 
 export function VoiceRoomHeader({
-  roomState, chat, channelDisplayName, onSetMaxMembers, onLeaveRoom, onTransferHost,
-  transferPending, mediaPath, primaryRtt, showShare, supportsChat, onToggleShare, onTogglePath, onReport,
+  roomState, channelDisplayName, onSetMaxMembers, onLeaveRoom,
+  mediaPath, primaryRtt, onTogglePath, onReport, ...manage
 }: HeaderProps) {
   const { t } = useI18n();
-  const supportsShare = roomState.role === "host" || !!roomState.audio_share;
-  const sharingCount = roomState.audio_share?.active_sharers.length ?? 0;
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
@@ -77,9 +71,9 @@ export function VoiceRoomHeader({
 
   return (
     <header className="h-14 shrink-0 px-5 border-b border-border-subtle bg-base flex items-center justify-between gap-3">
-      <div className="flex items-center gap-2.5 min-w-0">
+      <div className="flex min-w-0 flex-1 items-center gap-2">
         {isPersistent && <IconHash size={15} className="text-fg-muted shrink-0" />}
-        <h1 className="text-[15px] font-semibold text-fg truncate font-mono">
+        <h1 title={titleLabel} className="min-w-0 truncate font-mono text-[15px] font-semibold text-fg">
           {titleLabel}
         </h1>
         {isPersistent && <CopyChannelName name={titleLabel}/>}
@@ -114,16 +108,10 @@ export function VoiceRoomHeader({
           </span>
         )}
 
-        {isPersistent && (
-          <span className="px-2 py-0.5 rounded-full bg-elevated border border-border-subtle text-[11px] text-fg-secondary shrink-0">
-            {t("persistent")}
-          </span>
-        )}
-
         {roomState.password_protected && (
           <span
             title={t("passwordProtectedRoom")}
-            className="text-fg-muted inline-flex items-center"
+            className="text-fg-muted inline-flex shrink-0 items-center"
           >
             <IconLock size={13} />
           </span>
@@ -154,28 +142,8 @@ export function VoiceRoomHeader({
           </button>
         )}
 
-        {roomState.role === "host" && (
-          <button
-            type="button"
-            onClick={() => onTransferHost()}
-            disabled={roomState.peers.length < 2 || transferPending}
-            className="px-2.5 py-1.5 rounded-lg text-[12px] font-medium text-fg-secondary hover:text-fg hover:bg-elevated transition-colors"
-            title={roomState.peers.length < 2 ? t("anotherMemberMustBeOnline") : t("transferThisRoomToAnotherMember")}
-          >
-            {t("transferHost")}
-          </button>
-        )}
-
-        {supportsShare && <button type="button" aria-expanded={showShare} aria-controls="audio-share-panel"
-          className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle px-2 py-1.5 text-xs"
-          onClick={onToggleShare}>{t("shareAudio")}
-          {sharingCount > 0 && <span className="rounded-full bg-online-subtle px-1.5 text-online-text">{sharingCount}</span>}
-        </button>}
-        {supportsChat && <button type="button" onClick={chat.toggle} aria-expanded={chat.chatOpen}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle px-2 py-1.5 text-xs text-fg">
-          <IconMessage size={14} />{t("roomChat")}
-          {chat.unreadCount > 0 && <span className={chat.unreadMentions ? "rounded-full bg-accent px-1.5 text-accent-on" : "rounded-full bg-highest px-1.5"}>{chat.unreadMentions > 0 && "@ "}{chat.unreadCount}</span>}
-        </button>}
+        {roomState.role === "host" && <RoomManageMenu
+          key={roomState.channel_id + ":" + roomState.host_instance_id} roomState={roomState} {...manage} />}
 
         <button
           type="button"

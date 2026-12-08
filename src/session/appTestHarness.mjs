@@ -116,7 +116,7 @@ export async function mountScreens(t, names, ipc) {
   function inspect(node) {
     if (Array.isArray(node)) return node.flatMap(inspect);
     if (!isValidElement(node)) return [];
-    const children = ["MemberCard", "VoiceRoomHeader", "SettingsAppearanceTab", "SettingsAudioTab",
+    const children = ["MemberCard", "VoiceRoomHeader", "RoomManageMenu", "VoiceDock", "DeviceControl", "SettingsAppearanceTab", "SettingsAudioTab",
       "SettingsNetworkTab", "DiagnosticsInspector"];
     if (names.includes(node.type.name) || children.includes(node.type.name)) {
       return [createElement(Screen, {key: node.type.name + (node.key ?? ""), node})];

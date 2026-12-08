@@ -13,16 +13,26 @@ function fixture(t, getUserMedia, getStats = async () => new Map()) {
     close() { this.connectionState = "closed"; }
   }
   const sink = { switches: 0, failAt: 0, playing: new Set() };
-  const gains = [];
+  const gains = [], sources = [], analysers = [];
   const replacements = {
     MediaStream: class { constructor(tracks) { this.tracks = tracks; } getAudioTracks() { return this.tracks; } },
     navigator: { mediaDevices: { getUserMedia } },
     RTCPeerConnection: Pc,
     AudioContext: class {
       state = "running";
-      createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
+      createMediaStreamSource(stream) {
+        const source = {stream, outputs: [], connect(node) { this.outputs.push(node); }, disconnect() { this.outputs = []; }};
+        sources.push(source);
+        return source;
+      }
       createGain() { const gain = {value:1}; gains.push(gain); return {gain,connect(){},disconnect(){}}; }
-      createAnalyser() { return { fftSize: 256, connect() {}, disconnect() {} }; }
+      createAnalyser() {
+        const analyser = {fftSize: 256, peak: 0, outputs: [], connect(node) { this.outputs.push(node); },
+          disconnect() { this.outputs = []; },
+          getByteTimeDomainData(buffer) { buffer.fill(128); buffer[0] = 128 - this.peak; }};
+        analysers.push(analyser);
+        return analyser;
+      }
       createMediaStreamDestination() { return { stream: microphone().stream }; }
       async close() { this.state = "closed"; }
     },
@@ -44,7 +54,7 @@ function fixture(t, getUserMedia, getStats = async () => new Map()) {
   }
   const engine = new VoiceEngine({ onStats() {}, onLog() {}, sendSignalOverride: async () => {} });
   t.after(() => engine.dispose());
-  return { engine, sink, gains };
+  return { engine, sink, gains, sources, analysers };
 }
 
 function microphone() {
@@ -114,20 +124,25 @@ test("failed sink selection preserves the device-loss pause", async (t) => {
   assert.equal(engine.isOutputPausedByDeviceLoss(), true);
 });
 
-test("share playback uses a separate sink and gain regardless of track event order", async t => {
-  const {engine,gains,sink} = fixture(t, async () => microphone().stream);
+test("share playback is opt-in and uses a separate sink, gain and waveform", async t => {
+  const mic = microphone();
+  const {engine,gains,sink,analysers} = fixture(t, async () => mic.stream);
   await engine.syncPeers("me",["b"],1,null);
   const session = engine.sessions.get("b");
   const pc = session.pc;
   pc.remoteDescription = {sdp:"m=audio 9 RTP/AVP 111\r\na=mid:mic\r\nm=audio 9 RTP/AVP 111\r\na=mid:music\r\n"};
   const receive = mid => pc.ontrack({streams:[],track:microphone().track,transceiver:{mid}});
   const before = gains.length;
-  engine.setShareMembers(["b"],[]);
+  engine.setShareMembers(["b"],["b"]);
   await receive("music");
   const share = gains[before];
+  const meter = analysers.at(-1);
+  meter.peak = 80;
   assert.equal(share.value,0);
+  assert.equal(engine.sampleShareAmplitude(),0);
   assert.equal(session.playback.remoteAnalyser,null);
-  engine.setShareMembers(["b"],["b"]);
+  engine.setShareListening(true);
+  assert.equal(engine.sampleShareAmplitude(),80 / 128);
   await receive("mic");
   const voice = gains[before+1], analyser = session.playback.remoteAnalyser;
   assert.ok(analyser);
@@ -137,9 +152,11 @@ test("share playback uses a separate sink and gain regardless of track event ord
   assert.deepEqual([voice.value,share.value],[0.75,3]);
   engine.setPeerShareMuted("b",true);
   assert.deepEqual([voice.value,share.value],[0.75,0]);
+  assert.equal(engine.sampleShareAmplitude(),0);
   engine.setPeerShareMuted("b",false);
   engine.setDeafened(true);
   assert.deepEqual([voice.value,share.value],[0,0]);
+  assert.equal(engine.sampleShareAmplitude(),0);
   engine.setDeafened(false);
   await engine.setOutputDevice("headset");
   engine.handleDevicesChanged([{kind:"audiooutput",deviceId:"other"}]);
@@ -147,9 +164,38 @@ test("share playback uses a separate sink and gain regardless of track event ord
   await engine.resolveOutputDeviceLoss(null);
   assert.deepEqual([voice.value,share.value],[0.75,3]);
   assert.ok(sink.switches >= 4);
+  engine.setShareListening(false);
+  assert.deepEqual([voice.value,share.value],[0.75,0]);
+  assert.equal(engine.sampleShareAmplitude(),0);
+  engine.setShareListening(true);
   engine.setShareMembers(["b"],[]);
   assert.deepEqual([voice.value,share.value],[0.75,0]);
   assert.equal(session.playback.remoteAnalyser,analyser);
+  assert.equal(engine.sessions.get("b").pc,pc);
+  assert.equal(pc.connectionState,"new");
+  assert.equal(engine.inputPipeline.rawTrack,mic.track);
+});
+
+test("the local send meter is silent on speakers, samples while deafened and disconnects on stop", async t => {
+  const mic = microphone();
+  const {engine,sources,analysers} = fixture(t, async () => mic.stream);
+  await engine.syncPeers("me",["b"],1,null);
+  const session = engine.sessions.get("b");
+  const track = {...microphone().track,kind:"audio"};
+  await engine.setSharedAudioTrack(track);
+  const source = sources.at(-1), meter = analysers.at(-1);
+  assert.deepEqual(source.stream.getAudioTracks(),[track]);
+  assert.deepEqual(source.outputs,[meter]);
+  assert.deepEqual(meter.outputs,[]);
+  meter.peak = 64;
+  engine.setDeafened(true);
+  assert.equal(engine.sampleShareAmplitude(),0.5);
+  await engine.setSharedAudioTrack(null);
+  assert.deepEqual(source.outputs,[]);
+  assert.equal(engine.sampleShareAmplitude(),0);
+  assert.equal(track.readyState,"ended");
+  assert.equal(engine.sessions.get("b"),session);
+  assert.equal(engine.inputPipeline.rawTrack,mic.track);
 });
 
 test("new voice track waits for the selected output before playing", async t => {

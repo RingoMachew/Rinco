@@ -286,6 +286,7 @@ test("live language controls translate the room, open settings and existing erro
   const pcs = [...app.connections], tracks = [...app.tracks];
   assert.ok(pcs.length && tracks.length);
   const hasText = (screen, text) => app.find(screen, p => p.children === text);
+  await act(async () => app.button("VoiceRoomHeader", "Room Settings").onClick());
   assert.ok(hasText("VoiceRoomView", "Transfer Host"));
   assert.ok(hasText("SettingsModal", "Settings"));
   assert.ok(app.props(p => p.children === "Room is full"));
@@ -295,6 +296,7 @@ test("live language controls translate the room, open settings and existing erro
   await act(async () => appearance.onClick());
   await act(async () => app.find("SettingsModal", p => p.value === "en" && p.onChange).onChange({target: {value: "zh-CN"}}));
   assert.equal(document.documentElement.lang, "zh-CN");
+  assert.ok(app.button("VoiceRoomHeader", "房间管理"));
   assert.ok(hasText("VoiceRoomView", "转移房主"));
   assert.ok(hasText("SettingsModal", "设置"));
   assert.ok(app.props(p => p.children === "房间人数已满"));
@@ -312,6 +314,87 @@ test("live language controls translate the room, open settings and existing erro
   assert.ok(pcs.every(pc => pc.connectionState !== "closed"));
   assert.deepEqual(app.tracks, tracks);
   assert.ok(tracks.every(track => track.readyState === "live"));
+});
+
+test("room management closes on outside click, Escape, transfer and host change", async t => {
+  const app = await mountScreens(t, ["VoiceRoomView", "AvatarSettings", "FriendBypassToggle"]);
+  const room = {...app.room, mode: "ephemeral"};
+  await event("room://state", room);
+  const trigger = () => app.button("VoiceRoomHeader", "Room Settings");
+  const transfer = () => app.button("RoomManageMenu", "Transfer Host");
+  const open = async () => {
+    await act(async () => trigger().onClick());
+    assert.equal(trigger()["aria-expanded"], true);
+    assert.ok(app.find("RoomManageMenu", p => p.id === trigger()["aria-controls"] && !p.hidden));
+  };
+  const assertClosed = () => {
+    assert.equal(trigger()["aria-expanded"], false);
+    assert.equal(transfer(), undefined);
+  };
+  await open();
+  assert.ok(app.find("FriendBypassToggle", p => p.type === "checkbox"));
+  assert.equal(app.find("RoomManageMenu", p => p.channel === true), undefined);
+  await act(async () => document.dispatchEvent(new Event("pointerdown")));
+  assertClosed();
+  await open();
+  await act(async () => document.dispatchEvent(Object.assign(new Event("keydown"), {key: "Escape"})));
+  assertClosed();
+  await open();
+  const connections = [...app.connections];
+  assert.equal(transfer().disabled, false);
+  await act(async () => transfer().onClick());
+  assertClosed();
+  assert.ok(app.props(p => p.onRequest));
+  assert.ok(!app.calls.some(c => c.cmd === "cmd_request_handover"));
+  assert.deepEqual(app.connections, connections);
+  assert.ok(connections.every(pc => pc.connectionState !== "closed"));
+  await act(async () => app.props(p => p.onRequest).onCancel());
+  await open();
+  const nextRoom = {...room, host_instance_id: "different"};
+  await event("room://state", nextRoom);
+  assertClosed();
+  await event("room://state", {...nextRoom, peers: room.peers.slice(0, 1)});
+  await open();
+  assert.equal(transfer().disabled, true);
+  assert.ok(transfer().title);
+  await event("room://state", {...nextRoom, role: "peer", local_peer_id: "b"});
+  assert.equal(trigger(), undefined);
+});
+
+test("dock device choices and level sliders stay available with chat open and preserve the mesh", async t => {
+  const app = await mountScreens(t, ["VoiceRoomView", "ChatPanel"]);
+  const sinks = [];
+  document.createElement = () => ({pause() {}, remove() {}, async setSinkId(id) { sinks.push(id); }});
+  const room = {...app.room, mode: "ephemeral"};
+  const devices = [
+    {deviceId: "mic", kind: "audioinput", label: "USB Microphone"},
+    {deviceId: "output", kind: "audiooutput", label: "USB Headset"},
+  ];
+  navigator.mediaDevices.enumerateDevices = async () => devices;
+  await event("room://state", room);
+  const connections = [...app.connections];
+  assert.ok(connections.length);
+  const dock = label => app.find("VoiceDock", p => p["aria-label"] === label);
+  await act(async () => dock("Chat").onClick());
+  assert.ok(app.find("ChatPanel", p => p.id === dock("Chat")["aria-controls"]));
+  await act(async () => dock("Refresh Devices").onClick());
+  const control = label => app.find("VoiceDock", p => p["aria-label"] === label && p.onChange);
+  const select = (label, value) => act(async () => control(label).onChange({target: {value}}));
+  const slide = (label, valueAsNumber) => act(async () => control(label).onChange({target: {valueAsNumber}}));
+  for (const [label, device] of [["Microphone", devices[0]], ["Speaker / Output", devices[1]]]) {
+    assert.ok(Children.toArray(control(label).children).some(el => el.props?.value === device.deviceId));
+    await select(label, device.deviceId);
+    assert.equal(control(label).value, device.deviceId);
+  }
+  assert.ok(sinks.includes("output"));
+  for (const [label, level] of [["Mic Input Gain", 1.6], ["Master Output Volume", 0.65]]) {
+    assert.equal(control(label).max, 2);
+    await slide(label, level);
+    assert.equal(control(label)["aria-valuetext"], `${Math.round(level * 100)}%`);
+  }
+  assert.equal(dock("Chat")["aria-expanded"], true);
+  assert.deepEqual(app.connections, connections);
+  assert.ok(connections.every(pc => pc.connectionState !== "closed"));
 });
 
 test("lock before admission overrides default-open until explicit unmute after unlock", async t => {

@@ -1,5 +1,6 @@
 import { bindPlaybackRoute } from "./outputRoute.ts";
 import type { PeerSessionHost } from "./peerSession.ts";
+import { ShareMeter } from "./shareMeter.ts";
 
 /** A separate Web Audio destination keeps share gain and sink routing off the voice analyser. */
 export class SharePlayback {
@@ -7,6 +8,7 @@ export class SharePlayback {
   private driver = document.createElement("audio");
   private source?: MediaStreamAudioSourceNode;
   private gain?: GainNode;
+  private meter?: ShareMeter;
   private closed = false;
 
   constructor(host: PeerSessionHost, effectiveGain: () => number) {
@@ -25,9 +27,11 @@ export class SharePlayback {
     void this.driver.play().catch(() => {});
     this.source = ctx.createMediaStreamSource(stream);
     this.gain = ctx.createGain();
+    this.meter = new ShareMeter(ctx);
     const destination = ctx.createMediaStreamDestination();
     this.source.connect(this.gain);
-    this.gain.connect(destination);
+    this.gain.connect(this.meter.node);
+    this.meter.node.connect(destination);
     this.audio.srcObject = destination.stream;
     this.applyGain();
     const routed = await bindPlaybackRoute(this.host, id => this.setSink(id),
@@ -37,6 +41,9 @@ export class SharePlayback {
 
   applyGain() {
     if (this.gain) this.gain.gain.value = this.effectiveGain();
+  }
+  sampleAmplitude() {
+    return !this.closed && this.effectiveGain() > 0 ? this.meter?.sample() ?? 0 : 0;
   }
   async setSink(id: string | null) {
     if (this.audio.setSinkId) await this.audio.setSinkId(id ?? "");
@@ -54,7 +61,9 @@ export class SharePlayback {
     this.closed = true;
     this.source?.disconnect();
     this.gain?.disconnect();
+    this.meter?.node.disconnect();
     this.audio.pause();
+    this.driver.pause();
     this.audio.srcObject = this.driver.srcObject = null;
   }
 }

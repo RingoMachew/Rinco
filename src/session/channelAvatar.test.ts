@@ -140,7 +140,7 @@ test("members sharing an avatar pull once, render it in chat, and fall back with
   await event("room://avatar", data);
   const avatar = p => p.src === "data:image/png;base64,iVBORw0KGgo=";
   assert.ok(app.find("VoiceRoomView", p => avatar(p) && p.name === "Bot-01"));
-  await act(async () => app.button("VoiceRoomView", "Chat").onClick());
+  await act(async () => app.find("VoiceDock", p => p["aria-label"] === "Chat").onClick());
   await event("room://chat", {host_instance_id:room.host_instance_id, id:"1", from_peer_id:"b",
     from_nickname:"Bot-01", ts:new Date().toISOString(), text:"Hi"});
   assert.ok(app.find("ChatPanel", p => avatar(p) && p.name === "Bot-01"));
@@ -270,6 +270,27 @@ test("channel names keep twenty whole emoji or accented graphemes", () => {
   }
 });
 
+test("the channel name field shares a row with a right-aligned emoji picker", async t => {
+  const app = await mountScreens(t, ["ChannelsView", "EmojiPicker"]);
+  await act(async () => app.props(p => p.onSelectView).onSelectView({kind: "channels"}));
+  const name = () => app.find("ChannelsView", p => p.placeholder === "e.g. mc-squad");
+  const emoji = () => app.find("EmojiPicker", p => p["aria-label"] === "Emoji" && p.onClick);
+  const row = app.find("ChannelsView", p => p.className === "flex items-end gap-2"
+    && p.children?.some?.(child => child.type?.name === "EmojiPicker"));
+  assert.ok(row);
+  assert.match(name().className, /\bh-10\b/);
+  assert.match(emoji().className, /\bh-10\b/);
+  await act(async () => name().onChange({target: {value: "a".repeat(19)}}));
+  await act(async () => emoji().onClick());
+  assert.match(app.find("EmojiPicker", p => p.role === "dialog").className, /absolute.*right-0/);
+  await act(async () => app.button("EmojiPicker", "🎮").onClick());
+  assert.equal(name().value, "a".repeat(19) + "🎮");
+  assert.equal(emoji()["aria-expanded"], false);
+  await act(async () => emoji().onClick());
+  await act(async () => app.button("EmojiPicker", "🎮").onClick());
+  assert.equal(name().value, "a".repeat(19) + "🎮");
+});
+
 test("persistent channel picture, counts and clears follow room state without replacing media", async t => {
   const channelId = "ch_0123456789abcdef";
   const picture = {hash:"ba".repeat(32), mime:"image/png", data_base64:"iVBORw0KGgo="};
@@ -302,6 +323,7 @@ test("persistent channel picture, counts and clears follow room state without re
   await event("room://state", {...room, role:"host", local_peer_id:"a"});
   assert.ok(hasCount("Sidebar"));
   assert.ok(app.find("VoiceRoomView",p => p["aria-label"] === "Max room members" || p.value === room.max_members));
+  await act(async () => app.button("VoiceRoomHeader", "Room Settings").onClick());
   await act(async () => app.find("VoiceRoomView",p => p.type === "checkbox").onChange({target:{checked:true}}));
   assert.deepEqual(app.calls.find(c => c.cmd === "cmd_set_show_member_count").args,{show:true});
 });

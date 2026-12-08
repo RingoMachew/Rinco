@@ -234,16 +234,20 @@ test("room chat sends Emoji, counts unread once, bounds history and preserves th
   const [pc] = app.connections;
   assert.ok(pc);
   const chat = () => app.props(p => p.chat).chat;
-  const toggle = () => act(async () => app.button("VoiceRoomView", "Chat").onClick());
+  const chatButton = () => app.find("VoiceDock", p => p["aria-label"] === "Chat");
+  const toggle = () => act(async () => chatButton().onClick());
   const msg = (id, from = "b", host = "old") => event("room://chat", {
     host_instance_id: host, id: String(id), from_peer_id: from, from_nickname: "Bravo",
     ts: "2026-12-07T00:00:00Z", text: "hello",
   });
   await msg(1); await msg(1); await msg(2, "a"); await msg(3, "b", "previous");
   assert.equal(chat().unreadCount, 1);
+  assert.equal(chatButton()["aria-expanded"], false);
   assert.equal(chat().messages.length, 2);
   await toggle();
   assert.equal(chat().unreadCount, 0);
+  assert.equal(chatButton()["aria-expanded"], true);
+  assert.ok(app.find("ChatPanel", p => p.id === chatButton()["aria-controls"]));
   await act(async () => app.find("EmojiPicker", p => p["aria-label"] === "Emoji" && p.onClick).onClick());
   await act(async () => app.button("EmojiPicker", "🎮").onClick());
   assert.equal(app.find("ChatPanel", p => p.onKeyDown).value, "🎮");
@@ -279,7 +283,8 @@ test("mentions autocomplete respects the caret, remarks, IME and message ownersh
   await incoming("person","b",["a"],false);
   await incoming("self","a",[],true);
   assert.equal(chat().unreadMentions, 2);
-  assert.ok(app.find("VoiceRoomView", p => Array.isArray(p.children) && p.children.includes("@ ")));
+  assert.ok(app.find("VoiceDock", p => Array.isArray(p.children) && p.children.includes("@")));
+  assert.match(app.find("VoiceDock", p => p["aria-label"] === "Chat")["aria-description"], /including mentions/);
   await toggle();
   assert.equal(chat().unreadMentions, 0);
   assert.ok(app.find("ChatPanel", p => p.className?.includes("border-accent bg-accent")));

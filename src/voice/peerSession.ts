@@ -50,7 +50,7 @@ export class PeerSession {
   private sharePlayback?: SharePlayback;
   private shareVolume = 1;
   private shareMuted = false;
-  private shareAuthorized = true;
+  private shareAuthorized = false;
   private receiver: DelayHintReceiver | null = null;
   private peerVolume = 1.0;
 
@@ -372,6 +372,10 @@ export class PeerSession {
 
   public sampleOutputAmplitude(): number {
     return this.playback.sampleOutputAmplitude();
+  }
+
+  public sampleShareAmplitude(): number {
+    return this.sharePlayback?.sampleAmplitude() ?? 0;
   }
 
   public async restartIce(): Promise<void> {

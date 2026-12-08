@@ -101,9 +101,9 @@ export function ChatPanel({ chat, friends, reconnecting, peers, avatars, mention
     input.current?.focus();
     if (input.current) requestAnimationFrame(() => input.current?.setSelectionRange(start + emoji.length, start + emoji.length));
   }
-  return <aside onDragOver={e => { if (chat.filesEnabled && e.dataTransfer.types.includes("Files")) e.preventDefault(); }}
+  return <aside id="room-chat-panel" onDragOver={e => { if (chat.filesEnabled && e.dataTransfer.types.includes("Files")) e.preventDefault(); }}
     onDrop={e => { if (e.dataTransfer.files.length) { e.preventDefault(); stage(e.dataTransfer.files[0]); } }}
-    aria-label={t("roomChat")} className="absolute inset-y-0 right-0 z-10 flex w-80 max-w-full flex-col border-l border-border-subtle bg-surface lg:static lg:shrink-0">
+    aria-label={t("roomChat")} className="flex w-80 max-w-[45%] shrink-0 flex-col border-l border-border-subtle bg-surface">
     <header className="flex items-center justify-between border-b border-border-subtle px-4 py-2">
       <strong>{t("roomChat")}</strong><button aria-label={t("close")} onClick={chat.toggle}>×</button>
     </header>

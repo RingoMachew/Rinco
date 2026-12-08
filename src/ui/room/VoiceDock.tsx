@@ -1,204 +1,121 @@
+import type { RoomChat } from "../../session/useRoomChat";
 import { useI18n } from "../../i18n";
-import { useState } from "react";
-import type { RoomStateSnapshot, VoiceStatsSnapshot } from "../../session/types";
-import {
-  IconActivity,
-  IconHeadphones,
-  IconHeadphonesOff,
-  IconMic,
-  IconMicOff,
-  IconSliders,
-} from "../Icons";
+import { IconActivity, IconHeadphones, IconHeadphonesOff, IconMessage, IconMic, IconMicOff, IconMusic, IconRefresh, IconVolume } from "../Icons";
+import type { VoiceRoomViewProps } from "./VoiceRoomView";
 
-interface VoiceDockProps {
-  roomState: RoomStateSnapshot;
-  stats: VoiceStatsSnapshot;
-  muted: boolean;
-  deafened: boolean;
-  muteShortcut: string;
-  inputDevices: MediaDeviceInfo[];
-  outputDevices: MediaDeviceInfo[];
-  inputGain: number;
-  outputVolume: number;
-  onRefreshDevices: () => void;
-  onChangeInputGain: (value: number) => void;
-  onChangeOutputVolume: (value: number) => void;
-  selectedInputId: string | null;
-  selectedOutputId: string | null;
-  onToggleMute: () => void;
-  onToggleDeafen: () => void;
-  onChangeInputDevice: (id: string | null) => Promise<void>;
-  onChangeOutputDevice: (id: string | null) => Promise<void>;
-  onOpenDiagnostics: () => void;
+type VoiceDockProps = Pick<VoiceRoomViewProps,
+  "roomState" | "stats" | "muted" | "deafened" | "muteShortcut" | "inputDevices" | "outputDevices" |
+  "inputDeviceLost" | "outputDeviceLost" |
+  "inputGain" | "outputVolume" | "onRefreshDevices" | "onChangeInputGain" | "onChangeOutputVolume" |
+  "selectedInputId" | "selectedOutputId" | "onToggleMute" | "onToggleDeafen" |
+  "onChangeInputDevice" | "onChangeOutputDevice" | "onOpenDiagnostics"
+> & { chat?: RoomChat; onToggleShare?: () => void; showShare: boolean; localSharing: boolean; shareListening: boolean };
+
+const smallButton = "grid size-8 shrink-0 place-items-center rounded-lg border border-border-subtle bg-elevated text-fg-secondary hover:bg-highest hover:text-fg";
+const circle = "relative grid size-11 shrink-0 place-items-center rounded-full border transition-colors";
+const neutral = "border-border-strong bg-elevated text-fg hover:bg-highest";
+const active = "border-accent-ring bg-accent text-accent-on hover:bg-accent-hover";
+const danger = "border-danger-border bg-danger-surface text-danger-text hover:bg-danger/25";
+const warn = "border-warn-border bg-warn-surface text-warn-text";
+const badge = "absolute -right-1 -top-1 rounded-full border border-surface px-1 text-[10px] leading-4 tabular-nums";
+
+function DeviceControl({ kind, devices, selected, level, onDevice, onLevel }: {
+  kind: "input" | "output";
+  devices: MediaDeviceInfo[];
+  selected: string | null;
+  level: number;
+  onDevice: (id: string | null) => Promise<void>;
+  onLevel: (value: number) => void;
+}) {
+  const { t } = useI18n();
+  const input = kind === "input";
+  const deviceLabel = t(input ? "microphone" : "speakerOutput");
+  const levelLabel = t(input ? "micInputGain" : "masterOutputVolume");
+  const percent = `${Math.round(level * 100)}%`;
+  const Icon = input ? IconMic : IconVolume;
+  return <div className="flex min-w-0 items-center gap-1.5 @xl:gap-2">
+    <Icon size={15} className="shrink-0 text-fg-muted" />
+    <select aria-label={deviceLabel} title={deviceLabel} value={selected ?? ""}
+      onChange={event => void onDevice(event.target.value || null)}
+      className="h-8 min-w-0 flex-1 truncate rounded-md border border-border-subtle bg-elevated px-1.5 text-xs text-fg">
+      <option value="">{t("systemDefault")}</option>
+      {devices.map(device => <option key={device.deviceId} value={device.deviceId}>
+        {device.label || t(input ? "micId" : "outputId", { id: device.deviceId.slice(0, 6) })}
+      </option>)}
+    </select>
+    <input type="range" aria-label={levelLabel} aria-valuetext={percent} title={levelLabel}
+      min={0} max={2} step={0.05} value={level}
+      onChange={event => onLevel(event.target.valueAsNumber)}
+      className="w-[23%] min-w-8 max-w-24 shrink-0 accent-accent" />
+    <span className="w-[4ch] shrink-0 text-right font-mono text-[11px] tabular-nums text-fg-secondary">{percent}</span>
+  </div>;
 }
 
 export function VoiceDock({
-  roomState,
-  stats,
-  muted,
-  deafened,
-  muteShortcut,
-  inputDevices,
-  outputDevices,
-  inputGain,
-  outputVolume,
-  onChangeInputGain,
-  onChangeOutputVolume,
-  onRefreshDevices,
-  selectedInputId,
-  selectedOutputId,
-  onToggleMute,
-  onToggleDeafen,
-  onChangeInputDevice,
-  onChangeOutputDevice,
-  onOpenDiagnostics,
+  roomState, stats, muted, deafened, muteShortcut, inputDevices, outputDevices, inputGain, outputVolume,
+  onChangeInputGain, onChangeOutputVolume, onRefreshDevices, selectedInputId, selectedOutputId,
+  onToggleMute, onToggleDeafen, onChangeInputDevice, onChangeOutputDevice, onOpenDiagnostics,
+  chat, onToggleShare, showShare, localSharing, shareListening, inputDeviceLost, outputDeviceLost,
 }: VoiceDockProps) {
   const { t } = useI18n();
-  const [showDeviceMenu, setShowDeviceMenu] = useState(false);
-
+  const alone = roomState.peers.length === 1;
+  const sharingCount = roomState.audio_share?.active_sharers.length ?? 0;
+  const shareHighlighted = showShare || localSharing || shareListening;
+  const noMic = inputDeviceLost || inputDevices.length === 0;
+  const noSpeaker = outputDeviceLost || outputDevices.length === 0;
+  const micLabel = t("toggleMicrophoneShortcut", { shortcut: muteShortcut });
+  const deafenLabel = t("toggleSpeakerDeafen");
   return (
-    <footer className="h-[72px] shrink-0 px-5 border-t border-border-subtle bg-surface/90 backdrop-blur-sm flex items-center justify-between gap-4 relative">
-      <div className="flex items-center gap-2.5 min-w-0 w-44">
-        <span
-          className={`w-2 h-2 rounded-full shrink-0 ${
-            stats.connectionState === "connected" || roomState.peers.length === 1
-              ? "bg-online"
-              : "bg-warn"
-          }`}
-        />
-        <div className="min-w-0">
-          <div className="text-[12px] font-medium text-fg truncate">
-            {roomState.role === "host" ? t("hostingRoom") : t("connected")}
-          </div>
-          <div className="text-[11px] text-fg-muted font-mono truncate">
-            {roomState.peers.length === 1
-              ? t("waitingForPeers")
-              : `ICE: ${stats.iceConnectionState}`}
+    <footer className="@container shrink-0 space-y-2 border-t border-border-subtle bg-surface/90 px-3 py-2 backdrop-blur-sm">
+      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2 @xl:gap-4">
+        <DeviceControl kind="input" devices={inputDevices} selected={selectedInputId} level={inputGain}
+          onDevice={onChangeInputDevice} onLevel={onChangeInputGain} />
+        <DeviceControl kind="output" devices={outputDevices} selected={selectedOutputId} level={outputVolume}
+          onDevice={onChangeOutputDevice} onLevel={onChangeOutputVolume} />
+        <button type="button" className={smallButton} aria-label={t("refreshDevices")}
+          title={t("refreshDevices")} onClick={onRefreshDevices}><IconRefresh size={15} /></button>
+      </div>
+      <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className={`size-2 shrink-0 rounded-full ${stats.connectionState === "connected" || alone ? "bg-online" : "bg-warn"}`} />
+          <div className="min-w-0">
+            <div className="truncate text-xs font-medium text-fg">{t(roomState.role === "host" ? "hostingRoom" : "connected")}</div>
+            <div className="truncate font-mono text-[11px] text-fg-muted">
+              {alone ? t("waitingForPeers") : `ICE: ${stats.iceConnectionState}`}
+            </div>
           </div>
         </div>
-      </div>
-
-      <div className="flex items-center gap-3">
-        <div className="flex flex-col items-center">
-          <button
-            type="button"
-            onClick={onToggleMute}
-            title={t("toggleMicrophoneShortcut", { shortcut: muteShortcut })}
-            className={`w-11 h-11 rounded-full inline-flex items-center justify-center border transition-all ${
-              muted
-                ? "bg-danger-surface border-danger-border text-danger-text hover:bg-danger/25"
-                : "bg-accent border-accent-ring text-accent-on hover:bg-accent-hover"
-            }`}
-          >
+        <div className="flex items-center gap-2 @xl:gap-3">
+          <button type="button" aria-label={micLabel} title={micLabel} aria-pressed={muted} onClick={onToggleMute}
+            className={`${circle} ${noMic ? warn : muted ? danger : active}`}>
             {muted ? <IconMicOff size={19} /> : <IconMic size={19} />}
           </button>
-          <span className="text-[10px] font-mono text-fg-muted mt-0.5">
-            {muteShortcut}
-          </span>
-        </div>
-
-        <div className="flex flex-col items-center">
-          <button
-            type="button"
-            onClick={onToggleDeafen}
-            title={t("toggleSpeakerDeafen")}
-            className={`w-11 h-11 rounded-full inline-flex items-center justify-center border transition-all ${
-              deafened
-                ? "bg-warn-surface border-warn-border text-warn-text"
-                : "bg-elevated border-border-strong text-fg hover:bg-highest"
-            }`}
-          >
-            {deafened ? (
-              <IconHeadphonesOff size={19} />
-            ) : (
-              <IconHeadphones size={19} />
-            )}
+          <button type="button" aria-label={deafenLabel} title={deafenLabel} aria-pressed={deafened} onClick={onToggleDeafen}
+            className={`${circle} ${noSpeaker ? warn : deafened ? danger : active}`}>
+            {deafened ? <IconHeadphonesOff size={19} /> : <IconHeadphones size={19} />}
           </button>
-          <span className="text-[10px] text-fg-muted mt-0.5">
-            {deafened ? t("deafened") : t("audio")}
-          </span>
+          {onToggleShare && <button type="button" aria-label={t("shareAudio")} title={t("shareAudio")}
+            aria-description={sharingCount > 0 ? t("shareAudioCount", { count: sharingCount }) : undefined}
+            aria-expanded={showShare} aria-controls="audio-share-panel" onClick={onToggleShare}
+            className={`${circle} ${shareHighlighted ? active : neutral}`}>
+            <IconMusic size={19} />
+            {sharingCount > 0 && <span className={`${badge} bg-online-subtle text-online-text`}>{sharingCount}</span>}
+          </button>}
+          {chat && <button type="button" aria-label={t("roomChat")} title={t("roomChat")}
+            aria-description={chat.unreadCount > 0
+              ? t(chat.unreadMentions ? "chatUnreadWithMentions" : "chatUnreadMessages", { count: chat.unreadCount })
+              : undefined}
+            aria-expanded={chat.chatOpen} aria-controls="room-chat-panel" onClick={chat.toggle}
+            className={`${circle} ${chat.chatOpen ? active : neutral}`}>
+            <IconMessage size={19} />
+            {chat.unreadCount > 0 && <span className={`${badge} ${chat.unreadMentions ? "bg-accent text-accent-on" : "bg-highest text-fg"}`}>
+              {chat.unreadMentions > 0 && "@"}{chat.unreadCount}
+            </span>}
+          </button>}
         </div>
+        <button type="button" className={`${smallButton} justify-self-end`} aria-label={t("openMonitoringDiagnostics")}
+          title={t("openMonitoringDiagnostics")} onClick={onOpenDiagnostics}><IconActivity size={15} /></button>
       </div>
-
-      <div className="flex items-center justify-end gap-2 w-44">
-        <button
-          type="button"
-          onClick={() => setShowDeviceMenu((v) => !v)}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-elevated hover:bg-highest border border-border-subtle text-[12px] text-fg-secondary hover:text-fg transition-colors"
-          title={t("quickAudioDeviceSelector")}
-        >
-          <IconSliders size={14} />
-          <span>{t("devices")}</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={onOpenDiagnostics}
-          className="w-8 h-8 rounded-lg inline-flex items-center justify-center bg-elevated hover:bg-highest border border-border-subtle text-fg-secondary hover:text-fg transition-colors"
-          title={t("openMonitoringDiagnostics")}
-        >
-          <IconActivity size={15} />
-        </button>
-      </div>
-
-      {showDeviceMenu && (
-        <div className="absolute right-5 bottom-[78px] z-30 w-72 rounded-xl bg-surface border border-border-strong shadow-2xl p-3.5 space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="text-[12px] font-semibold text-fg">
-              {t("quickAudioDevices")}
-            </span>
-            <button type="button" onClick={onRefreshDevices}
-              className="ml-auto mr-2 text-[11px] text-fg-secondary hover:text-fg">{t("refreshDevices")}</button>
-            <button
-              type="button"
-              onClick={() => setShowDeviceMenu(false)}
-              className="text-[11px] text-fg-muted hover:text-fg"
-            >
-              {t("close")}
-            </button>
-          </div>
-          <label className="block space-y-1">
-            <span className="text-[11px] text-fg-secondary">{t("microphone")}</span>
-            <select
-              value={selectedInputId ?? ""}
-              onChange={(e) => void onChangeInputDevice(e.target.value || null)}
-              className="w-full px-2.5 py-1.5 rounded-lg bg-elevated border border-border-subtle text-[12px] text-fg"
-            >
-              <option value="">{t("systemDefault")}</option>
-              {inputDevices.map((d) => (
-                <option key={d.deviceId} value={d.deviceId}>
-                  {d.label || t("micId", { id: d.deviceId.slice(0, 6) })}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="block space-y-1">
-            <span className="text-[11px] text-fg-secondary">{t("speakerOutput")}</span>
-            <select
-              value={selectedOutputId ?? ""}
-              onChange={(e) => void onChangeOutputDevice(e.target.value || null)}
-              className="w-full px-2.5 py-1.5 rounded-lg bg-elevated border border-border-subtle text-[12px] text-fg"
-            >
-              <option value="">{t("systemDefault")}</option>
-              {outputDevices.map((d) => (
-                <option key={d.deviceId} value={d.deviceId}>
-                  {d.label || t("outputId", { id: d.deviceId.slice(0, 6) })}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="block space-y-1 text-[11px] text-fg-secondary">
-            <span className="flex justify-between">{t("micInputGain")}<span className="font-mono">{Math.round(inputGain * 100)}%</span></span>
-            <input type="range" min={0} max={2} step={0.05} value={inputGain}
-              onChange={(event) => onChangeInputGain(event.target.valueAsNumber)} className="w-full accent-accent" />
-          </label>
-          <label className="block space-y-1 text-[11px] text-fg-secondary">
-            <span className="flex justify-between">{t("masterOutputVolume")}<span className="font-mono">{Math.round(outputVolume * 100)}%</span></span>
-            <input type="range" min={0} max={2} step={0.05} value={outputVolume}
-              onChange={(event) => onChangeOutputVolume(event.target.valueAsNumber)} className="w-full accent-accent" />
-          </label>
-        </div>
-      )}
     </footer>
   );
 }

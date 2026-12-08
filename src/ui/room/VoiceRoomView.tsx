@@ -1,4 +1,3 @@
-import { AvatarSettings } from "../modals/AvatarSettings";
 import { useI18n } from "../../i18n";
 import type { MemberReportEvent, MemberReportMetrics } from "../../session/types";
 import { useSpeakingMembers } from "../../voice/speaking";
@@ -13,7 +12,7 @@ import type { ThemeOption } from "../theme";
 import { WaveformChart } from "../WaveformChart";
 import { VoiceDock } from "./VoiceDock";
 import { FriendRequests } from "../friends/FriendsView";
-import { FriendBypassToggle, type FriendBypassProps } from "../friends/FriendBypassToggle";
+import type { FriendBypassProps } from "../friends/FriendBypassToggle";
 import type { FriendsState } from "../../session/useFriends";
 
 import { ChatPanel } from "./ChatPanel";
@@ -48,6 +47,8 @@ export interface VoiceRoomViewProps {
   networkStatus: NetworkStatusEvent;
   muted: boolean;
   deafened: boolean;
+  inputDeviceLost: boolean;
+  outputDeviceLost: boolean;
   muteShortcut: string;
   peerVolumes: Record<string, number>;
   inputDevices: MediaDeviceInfo[];
@@ -64,6 +65,7 @@ export interface VoiceRoomViewProps {
   sampleInputAmplitude: () => number;
   sampleMemberAmplitude: (id: string, local: boolean) => number;
   sampleOutputAmplitude: () => number;
+  sampleShareAmplitude: () => number;
   onToggleMute: () => void;
   onToggleDeafen: () => void;
   onSetPeerVolume: (peerId: string, volume: number) => void;
@@ -88,6 +90,8 @@ export function VoiceRoomView({
   networkStatus,
   muted,
   deafened,
+  inputDeviceLost,
+  outputDeviceLost,
   muteShortcut,
   peerVolumes,
   inputDevices,
@@ -104,6 +108,7 @@ export function VoiceRoomView({
   sampleInputAmplitude,
   sampleMemberAmplitude,
   sampleOutputAmplitude,
+  sampleShareAmplitude,
   onToggleMute,
   onToggleDeafen,
   onSetPeerVolume,
@@ -122,6 +127,10 @@ export function VoiceRoomView({
     setMentionRequest(current => chat.chatOpen && current?.host === roomState.host_instance_id ? current : null);
   }, [chat.chatOpen, roomState.host_instance_id]);
   const supportsShare = roomState.role === "host" || !!roomState.audio_share;
+  const shareListening = supportsShare && shareControls.shareListening;
+  const localSharing = supportsShare && (shareControls.player.sharing || shareControls.appCapture.active);
+  const showShareWave = shareListening || localSharing;
+  const hasRemoteShare = roomState.audio_share?.active_sharers.some(share => share.peer_id !== roomState.local_peer_id);
   const supportsChat = roomState.role === "host" || roomState.peers.some(p => p.role === "host" && p.capabilities?.includes("room_chat_v1"));
   const mentionMember = (peerId: string) => {
     setMentionRequest({ peerId, host: roomState.host_instance_id });
@@ -150,23 +159,12 @@ export function VoiceRoomView({
     [roomState, stats, adapters, networkStatus, language],
   );
 
-  const isPersistent = roomState.mode === "persistent";
   const hasRemotePeers = roomState.peers.length > 1;
   return (
     <div className="h-full flex flex-col min-h-0">
-      <VoiceRoomHeader {...{roomState, chat, channelDisplayName, onSetMaxMembers, onLeaveRoom,
-        onTransferHost, transferPending, mediaPath, primaryRtt, showShare}}
-        supportsChat={supportsChat} onToggleShare={() => setShowShare(value => !value)}
+      <VoiceRoomHeader {...{roomState, channelDisplayName, onSetMaxMembers, onLeaveRoom,
+        onTransferHost, transferPending, mediaPath, primaryRtt, channelPicture, onPicture, onShowCount, friendBypass}}
         onTogglePath={() => setShowPathDetail(value => !value)} onReport={() => setReportOpen(true)} />
-      {showShare && supportsShare && <AudioSharePanel key={roomState.host_instance_id} room={roomState} friends={friends} controls={shareControls}/>}
-      {isPersistent && roomState.role === "host" && <div className="flex flex-wrap items-center gap-4 border-b border-border-subtle px-5 py-2 text-xs">
-        <AvatarSettings channel src={channelPicture} onSave={onPicture}/>
-        <label className="flex items-center gap-2"><input type="checkbox" checked={roomState.show_member_count !== false}
-          onChange={e => onShowCount(e.target.checked)}/>{t("showMemberCount")}</label>
-      </div>}
-      {roomState.role === "host" && <div className="border-b border-border-subtle px-5 py-2">
-        <FriendBypassToggle {...friendBypass} />
-      </div>}
       <FriendRequests model={friends} />
 
       {reportOpen && roomState.active && roomState.role === "peer" && <ReportIssueModal
@@ -233,7 +231,7 @@ export function VoiceRoomView({
           </div>
 
           <div className="shrink-0 px-5 pb-3">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-w-5xl mx-auto">
+            <div className={`grid grid-cols-1 gap-3 max-w-5xl mx-auto ${showShareWave ? "md:grid-cols-3" : "md:grid-cols-2"}`}>
               <WaveformChart
                 title={t("localMicInput6s")}
                 sampleFn={sampleInputAmplitude}
@@ -252,14 +250,29 @@ export function VoiceRoomView({
                 strokeColor={theme.waveOutputStroke}
                 fillColor={theme.waveOutputFill}
               />
+              {showShareWave && <WaveformChart
+                title={t("shareAudio6s")}
+                sampleFn={sampleShareAmplitude}
+                active={roomState.active}
+                inactiveState={localSharing ? null : deafened ? "muted" : !hasRemoteShare ? "disconnected" : null}
+              />}
             </div>
           </div>
 
+          {showShare && supportsShare && <AudioSharePanel key={roomState.host_instance_id}
+            room={roomState} friends={friends} controls={shareControls} />}
           <VoiceDock
             roomState={roomState}
             stats={stats}
+            chat={supportsChat ? chat : undefined}
+            onToggleShare={supportsShare ? () => setShowShare(value => !value) : undefined}
+            showShare={showShare}
+            localSharing={localSharing}
+            shareListening={shareListening}
             muted={muted}
             deafened={deafened}
+            inputDeviceLost={inputDeviceLost}
+            outputDeviceLost={outputDeviceLost}
             muteShortcut={muteShortcut}
             inputDevices={inputDevices}
             outputDevices={outputDevices}

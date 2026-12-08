@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { IceRestartStatus, LogEvent, RoomSignalEvent, VoiceStatsSnapshot } from "../session/types.ts";
 import { clamp } from "./audioPipeline.ts";
 import { PeerSession, type PeerSessionHost } from "./peerSession.ts";
+import { ShareMeter } from "./shareMeter.ts";
 import { createSyntheticAudioSource } from "./syntheticAudio.ts";
 import { VoiceDevices } from "./voiceDevices.ts";
 import { collectVoiceStats } from "./voiceStats.ts";
@@ -31,6 +32,8 @@ const MAX_PENDING_PRE_SESSION_SIGNALS = 64;
 
 export class VoiceEngine extends VoiceDevices {
   private sharedTrack: MediaStreamTrack | null = null;
+  private shareListening = false;
+  private localShareMeter?: { source?: MediaStreamAudioSourceNode; meter?: ShareMeter };
   private shareCapable: Set<string> | null = null;
   private activeSharers: Set<string> | null = null;
   private shareVolumes = new Map<string, number>();
@@ -52,7 +55,42 @@ export class VoiceEngine extends VoiceDevices {
 
   private applyShareOutput(id: string, session = this.sessions.get(id)) {
     session?.setShareOutput(this.shareVolumes.get(id) ?? 1, this.shareMuted.has(id),
-      this.activeSharers === null || this.activeSharers.has(id));
+      this.shareListening && (this.activeSharers === null || this.activeSharers.has(id)));
+  }
+
+  public setShareListening(enabled: boolean) {
+    this.shareListening = enabled;
+    for (const [id, session] of this.sessions) this.applyShareOutput(id, session);
+  }
+
+  public sampleShareAmplitude(): number {
+    let peak = this.localShareMeter?.meter?.sample() ?? 0;
+    if (this.shareListening && this.getEffectiveOutputGain() > 0) {
+      for (const session of this.sessions.values()) peak = Math.max(peak, session.sampleShareAmplitude());
+    }
+    return peak;
+  }
+
+  private clearLocalShareMeter() {
+    this.localShareMeter?.source?.disconnect();
+    this.localShareMeter?.meter?.node.disconnect();
+    this.localShareMeter = undefined;
+  }
+
+  private async attachLocalShareMeter(track: MediaStreamTrack) {
+    if (typeof AudioContext === "undefined") return;
+    const tap: NonNullable<typeof this.localShareMeter> = {};
+    this.localShareMeter = tap;
+    try {
+      const context = await this.inputPipeline.ensureAudioContext();
+      if (this.localShareMeter !== tap || track.readyState === "ended") return;
+      tap.meter = new ShareMeter(context);
+      tap.source = context.createMediaStreamSource(new MediaStream([track]));
+      // The meter has no output connection. The source stays off the local playback path.
+      tap.source.connect(tap.meter.node);
+    } catch {
+      if (this.localShareMeter === tap) this.clearLocalShareMeter();
+    }
   }
 
   public setShareMembers(capable: string[], active: string[]) {
@@ -78,7 +116,11 @@ export class VoiceEngine extends VoiceDevices {
     if (track && !this.canShareTrack(track)) throw new Error("invalid_share_request");
     const old = this.sharedTrack;
     this.sharedTrack = track;
-    if (old && old !== track) old.stop();
+    if (old !== track) {
+      this.clearLocalShareMeter();
+      if (track) void this.attachLocalShareMeter(track);
+      old?.stop();
+    }
     const peers = [...this.sessions].map(([id, session]) => ({
       id, session, capable: this.shareCapable?.has(id) ?? true,
     }));
@@ -371,6 +413,8 @@ export class VoiceEngine extends VoiceDevices {
   }
 
   public disconnect(): void {
+    this.clearLocalShareMeter();
+    this.setShareListening(false);
     this.sharedTrack?.stop();
     this.sharedTrack = null;
     this.shareVolumes.clear();

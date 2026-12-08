@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { act } from "react";
-import { event, mount, mountScreens } from "../session/appTestHarness.mjs";
+import { component, event, findProps, mount, mountScreens } from "../session/appTestHarness.mjs";
 import { LocalAudioPlayer } from "./localAudioPlayer.ts";
 import { AppAudioCapture, StereoPcmRing } from "./appAudioCapture.ts";
 
@@ -94,6 +94,85 @@ function mediaFixture(t) {
   return {elements, contexts, revoked, blobs};
 }
 
+test("dock colors distinguish enabled, disabled, missing device and closed panels", async t => {
+  const Dock = component("src/ui/room/VoiceDock.tsx", "VoiceDock");
+  const devices = [{deviceId: "present", label: "Present"}];
+  const props = {
+    roomState: {role: "host", peers: [], audio_share: {active_sharers: [{peer_id: "b"}]}},
+    stats: {}, inputDevices: devices, outputDevices: devices, muted: false, deafened: false,
+    inputDeviceLost: false, outputDeviceLost: false, inputGain: 1, outputVolume: 1, muteShortcut: "M",
+    onToggleShare() {}, showShare: false, shareListening: false, localSharing: false,
+    chat: {chatOpen: false, unreadCount: 1, unreadMentions: 1},
+  };
+  let tree;
+  const render = mount(t, () => { tree = Dock(props); });
+  const labels = ["Toggle Microphone (M)", "Toggle Speaker Deafen", "Share Audio", "Chat"];
+  const assertColors = (...colors) => colors.forEach((color, i) => {
+    const button = findProps(tree, p => p["aria-label"] === labels[i] && p.title === labels[i]);
+    assert.ok(button.className.split(" ").includes("bg-" + color), labels[i]);
+  });
+  await render();
+  assertColors("accent", "accent", "elevated", "elevated");
+  assert.ok(findProps(tree, p => p["aria-description"] === "Active sharers: 1"));
+  props.muted = props.deafened = props.showShare = props.chat.chatOpen = true;
+  await render();
+  assertColors("danger-surface", "danger-surface", "accent", "accent");
+  props.inputDevices = []; props.outputDeviceLost = true;
+  props.showShare = props.chat.chatOpen = false;
+  props.shareListening = true;
+  await render();
+  assertColors("warn-surface", "warn-surface", "accent", "elevated");
+  props.inputDevices = devices; props.inputDeviceLost = true;
+  props.outputDevices = []; props.outputDeviceLost = false;
+  props.shareListening = false; props.localSharing = true;
+  await render();
+  assertColors("warn-surface", "warn-surface", "accent", "elevated");
+});
+
+test("the share listening control adds a third waveform and resets at room boundaries", async t => {
+  const app = await mountScreens(t, ["VoiceRoomView", "AudioSharePanel"]);
+  const policy = {allow_all: true, max_concurrent: 1, blocked_peer_ids: [], active_sharers: [
+    {peer_id: "b", source: "file", title: "Song"},
+  ]};
+  const room = {...app.room, mode: "ephemeral", audio_share: policy};
+  await event("room://state", room);
+  const connections = [...app.connections], mics = [...app.tracks];
+  const wave = () => app.find("VoiceRoomView", p => p.title === "Shared Audio (6s)" && p.sampleFn);
+  const layout = columns => app.find("VoiceRoomView", p => p.className?.includes("md:grid-cols-" + columns));
+  const dock = label => app.find("VoiceDock", p => p["aria-label"] === label);
+  const click = element => act(async () => element.onClick());
+  const listen = label => app.button("AudioSharePanel", label);
+  assert.ok(connections.length && mics.length);
+  assert.ok(layout(2));
+  assert.equal(wave(), undefined);
+  await click(dock("Share Audio"));
+  assert.equal(listen("Listen to shared audio")["aria-pressed"], false);
+  await click(listen("Listen to shared audio"));
+  assert.equal(listen("Stop listening")["aria-pressed"], true);
+  assert.ok(layout(3));
+  assert.equal(wave().inactiveState, null);
+  await click(dock("Toggle Speaker Deafen"));
+  assert.equal(wave().inactiveState, "muted");
+  await click(dock("Toggle Speaker Deafen"));
+  await event("room://state", {...room, audio_share: {...policy, active_sharers: []}});
+  assert.equal(wave().inactiveState, "disconnected");
+  await click(listen("Stop listening"));
+  assert.ok(layout(2));
+  assert.equal(wave(), undefined);
+  assert.deepEqual(app.connections, connections);
+  assert.deepEqual(app.tracks, mics);
+  assert.ok(connections.every(pc => pc.connectionState !== "closed") && mics.every(track => track.readyState === "live"));
+  await click(listen("Listen to shared audio"));
+  await event("room://state", {...room, host_instance_id: "next"});
+  assert.equal(wave(), undefined);
+  assert.equal(listen("Listen to shared audio")["aria-pressed"], false);
+  await click(listen("Listen to shared audio"));
+  await event("room://state", app.idle);
+  await event("room://state", {...room, host_instance_id: "third"});
+  assert.equal(wave(), undefined);
+  assert.equal(dock("Share Audio")["aria-expanded"], false);
+});
+
 test("playlist advances and republishes titles on the same unity branch while monitoring follows the sink and mute", async t => {
   const {elements,contexts,revoked} = mediaFixture(t);
   const published = [];
@@ -151,7 +230,7 @@ test("room and share panel mix two streams independently, administer grants and 
   const panel = pred => app.find("AudioSharePanel",pred);
   const click = element => act(async () => element.onClick());
   const change = (element,value) => act(async () => element.onChange({target:{value}}));
-  const toggle = () => click(app.button("VoiceRoomView","Share Audio"));
+  const toggle = () => click(app.find("VoiceDock",p => p["aria-label"] === "Share Audio"));
   const slider = name => panel(p => p["aria-label"] === "Shared audio volume for " + name);
   await toggle();
   await change(slider("Bot-01"),"0.4");
@@ -184,9 +263,12 @@ test("file sharing pauses on rejection and revocation, and clears object URLs at
   const app = await mountScreens(t, ["VoiceRoomView","AudioSharePanel"]);
   const room = {...app.room,mode:"ephemeral",audio_share:{allow_all:true,max_concurrent:1,blocked_peer_ids:[],active_sharers:[]}};
   await event("room://state",room);
+  const connections = [...app.connections], mics = [...app.tracks];
+  const wave = () => app.find("VoiceRoomView", p => p.title === "Shared Audio (6s)" && p.sampleFn);
+  assert.equal(wave(), undefined);
   const {revoked} = mediaFixture(t);
-  const click = (screen,label) => act(async () => app.button(screen,label).onClick());
-  await click("VoiceRoomView","Share Audio");
+  const click = (screen,label) => act(async () => (app.button(screen,label) ?? app.find(screen,p => p["aria-label"] === label)).onClick());
+  await click("VoiceDock","Share Audio");
   await act(async () => app.find("AudioSharePanel",p => p.accept === "audio/*,video/mp4,.mp4,.m4a").onChange({
     target:{files:[{name:"C:/private/Track.mp4"}],value:""}}));
   const player = app.props(p => p.shareControls).shareControls.player;
@@ -199,8 +281,15 @@ test("file sharing pauses on rejection and revocation, and clears object URLs at
   await click("AudioSharePanel","Start sharing music");
   await event("room://state",{...room,audio_share:{...room.audio_share,active_sharers:[{peer_id:room.local_peer_id,source:"file",title:"Track"}]}});
   assert.ok(player.sharing && player.playing);
+  assert.ok(wave());
+  assert.ok(app.find("VoiceRoomView", p => p.className?.includes("md:grid-cols-3")));
   await event("room://audio-share-revoked",{...identity,reason:"host_stopped"});
   assert.ok(!player.sharing && !player.playing);
+  assert.equal(wave(), undefined);
+  assert.deepEqual(app.connections, connections);
+  assert.deepEqual(app.tracks, mics);
+  assert.ok(connections.length && connections.every(pc => pc.connectionState !== "closed"));
+  assert.ok(mics.length && mics.every(track => track.readyState === "live"));
   await click("AudioSharePanel","Clear playlist");
   assert.equal(player.queue.length,0);
   assert.deepEqual(revoked,["blob:test-0"]);
@@ -249,7 +338,8 @@ test("app and file tabs release the previous source, reuse the mesh and stop on 
   };
   t.after(() => {delete globalThis.AudioWorkletNode;});
   const panel = "AudioSharePanel", picker = "AppCaptureControls";
-  const click = (screen,label) => act(async () => app.button(screen,label).onClick());
+  const click = (screen,label) => act(async () => (app.button(screen,label) ?? app.find(screen,p => p["aria-label"] === label)).onClick());
+  const wave = () => app.find("VoiceRoomView", p => p.title === "Shared Audio (6s)" && p.sampleFn);
   const grant = source => event("room://state",{...room,audio_share:{...room.audio_share,active_sharers:[
     {peer_id:room.local_peer_id,source,title:""}]}});
   const startApp = async () => {
@@ -257,19 +347,20 @@ test("app and file tabs release the previous source, reuse the mesh and stop on 
     await click(picker,"Start sharing app audio");
     await grant("app");
     assert.ok(app.props(p => p.shareControls).shareControls.appCapture.active);
+    assert.ok(wave());
   };
-  await click("VoiceRoomView","Share Audio");
+  await click("VoiceDock","Share Audio");
   const player = app.props(p => p.shareControls).shareControls.player;
   await act(async () => player.add([{name:"sample.wav"}]));
   await click(panel,"Start sharing music");
   await grant("file");
-  await click(panel,"App & Game Audio");
+  await click(panel,"App Audio");
   assert.ok(!player.sharing && !player.playing);
   await event("room://state",room);
   await startApp();
   visible = [];
-  await click("VoiceRoomView","Share Audio");
-  await click("VoiceRoomView","Share Audio");
+  await click("VoiceDock","Share Audio");
+  await click("VoiceDock","Share Audio");
   const selection = () => app.find(picker,p => p["aria-label"] === "Select an app or game");
   assert.equal(selection().value,target.pid);
   assert.ok(app.find(picker,p => p.value === target.pid && !p.onChange));
@@ -280,19 +371,20 @@ test("app and file tabs release the previous source, reuse the mesh and stop on 
   node.port.onmessage();
   assert.deepEqual([...node.block.slice(0,4)],[-1,0.5,0,0]);
   assert.deepEqual(app.calls.filter(c=>c.cmd === "cmd_start_audio_share").at(-1).args,{source:"app",title:"game.exe"});
-  await click(panel,"Local music");
+  await click(panel,"Local Audio");
   assert.equal(graph.closed,true);
+  assert.equal(wave(),undefined);
   // The previous room snapshot can outlive the local capture during a stop.
-  await click("VoiceRoomView","Share Audio");
-  await click("VoiceRoomView","Share Audio");
-  assert.equal(app.button(panel,"App & Game Audio")["aria-pressed"],true);
+  await click("VoiceDock","Share Audio");
+  await click("VoiceDock","Share Audio");
+  assert.equal(app.button(panel,"App Audio")["aria-pressed"],true);
   assert.equal(selection().value,0);
   visible = [target];
   await event("room://state",room);
-  await click(panel,"Local music");
+  await click(panel,"Local Audio");
   await click(panel,"Start sharing music");
   await grant("file");
-  await click(panel,"App & Game Audio");
+  await click(panel,"App Audio");
   await event("room://state",room);
   const stops = () => app.calls.filter(c=>c.cmd === "cmd_stop_app_audio_capture").length;
   for (const boundary of ["revoke","capture-error","migration","leave"]) {

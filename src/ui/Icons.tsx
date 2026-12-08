@@ -114,6 +114,10 @@ export const IconMessage = (p: IconProps) => (
   <Svg {...p}><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></Svg>
 );
 
+export const IconMusic = (p: IconProps) => (
+  <Svg {...p}><path d="M9 18V5l12-2v13M9 9l12-2" /><ellipse cx="6" cy="18" rx="3" ry="2" /><ellipse cx="18" cy="16" rx="3" ry="2" /></Svg>
+);
+
 export const IconShield = (p: IconProps) => (
   <Svg {...p}><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /></Svg>
 );
